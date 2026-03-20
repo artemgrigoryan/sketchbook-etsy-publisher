@@ -1,0 +1,103 @@
+import NextAuth from "next-auth";
+import type { NextAuthConfig, Session } from "next-auth";
+import type { JWT } from "next-auth/jwt";
+import { prisma } from "./prisma";
+
+interface EtsyProfile {
+  user_id: number;
+  login_name: string;
+  primary_email: string;
+  first_name: string;
+  last_name: string;
+}
+
+const etsyProvider = {
+  id: "etsy",
+  name: "Etsy",
+  type: "oauth" as const,
+  authorization: {
+    url: "https://www.etsy.com/oauth/connect",
+    params: {
+      scope: "listings_r listings_w shops_r shops_w",
+      response_type: "code",
+    },
+  },
+  token: "https://api.etsy.com/v3/public/oauth/token",
+  userinfo: {
+    url: "https://openapi.etsy.com/v3/application/users/me",
+    async request({ tokens }: { tokens: { access_token?: string } }) {
+      const res = await fetch("https://openapi.etsy.com/v3/application/users/me", {
+        headers: {
+          Authorization: `Bearer ${tokens.access_token}`,
+          "x-api-key": process.env.ETSY_CLIENT_ID!,
+        },
+      });
+      return res.json();
+    },
+  },
+  clientId: process.env.ETSY_CLIENT_ID,
+  clientSecret: process.env.ETSY_CLIENT_SECRET,
+  checks: ["pkce", "state"],
+  profile(profile: EtsyProfile) {
+    return {
+      id: String(profile.user_id),
+      name: `${profile.first_name} ${profile.last_name}`.trim() || profile.login_name,
+      email: profile.primary_email,
+    };
+  },
+};
+
+export const authConfig: NextAuthConfig = {
+  providers: [etsyProvider],
+  callbacks: {
+    async signIn({ user, account }) {
+      if (!user.email) return false;
+
+      await prisma.user.upsert({
+        where: { email: user.email },
+        update: {
+          name: user.name,
+          etsyAccessToken: account?.access_token,
+          etsyRefreshToken: account?.refresh_token,
+          etsyTokenExpiry: account?.expires_at
+            ? new Date(account.expires_at * 1000)
+            : null,
+        },
+        create: {
+          email: user.email,
+          name: user.name,
+          etsyAccessToken: account?.access_token,
+          etsyRefreshToken: account?.refresh_token,
+          etsyTokenExpiry: account?.expires_at
+            ? new Date(account.expires_at * 1000)
+            : null,
+        },
+      });
+
+      return true;
+    },
+    async jwt({ token, account, profile }) {
+      if (account) {
+        token.accessToken = account.access_token;
+        token.refreshToken = account.refresh_token;
+      }
+      return token;
+    },
+    async session({ session, token }: { session: Session; token: JWT }) {
+      const dbUser = session.user?.email
+        ? await prisma.user.findUnique({ where: { email: session.user.email } })
+        : null;
+
+      if (dbUser) {
+        (session as Session & { userId: string }).userId = dbUser.id;
+      }
+
+      return session;
+    },
+  },
+  pages: {
+    signIn: "/auth/signin",
+  },
+};
+
+export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
