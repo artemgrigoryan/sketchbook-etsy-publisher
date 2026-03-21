@@ -4,6 +4,14 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
+import { useProgressMessages } from "@/app/components/useProgressMessages";
+
+const PUBLISH_PHRASES = [
+  "Sending to Etsy…",
+  "Creating your listing…",
+  "Going live…",
+  "Almost there…",
+];
 
 const MAX_TAGS = 13;
 
@@ -82,6 +90,7 @@ export default function PreviewClient({
 
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
+  const publishMessage = useProgressMessages(PUBLISH_PHRASES, publishing);
 
   // Template state
   const [templates, setTemplates] = useState<ListingTemplate[]>([]);
@@ -702,7 +711,7 @@ export default function PreviewClient({
                 className="px-8 py-3 rounded-xl font-semibold text-sm text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: "var(--color-clay-700)" }}
               >
-                {publishing ? "Publishing…" : "Publish to Etsy Store →"}
+                {publishing ? (publishMessage ?? "Publishing…") : "Publish to Etsy Store →"}
               </button>
             </div>
           </div>

@@ -4,6 +4,14 @@ import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
+import { useProgressMessages } from "@/app/components/useProgressMessages";
+
+const UPLOAD_PHRASES = [
+  "Uploading your artwork…",
+  "Saving your sketchbook…",
+  "Almost there…",
+  "Preparing your files…",
+];
 
 const TITLE_MAX = 140;
 const DESC_MAX = 2000;
@@ -24,6 +32,7 @@ export default function UploadClient() {
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState("");
+  const uploadMessage = useProgressMessages(UPLOAD_PHRASES, submitting);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -366,7 +375,7 @@ export default function UploadClient() {
               style={{ background: canPreview && !submitting ? "var(--color-clay-700)" : "var(--color-draft)" }}
               aria-disabled={!canPreview}
             >
-              {submitting ? "Saving…" : "Preview Listing →"}
+              {submitting ? (uploadMessage ?? "Saving…") : "Preview Listing →"}
             </button>
           </div>
         </form>
