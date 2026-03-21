@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
 import { useProgressMessages } from "@/app/components/useProgressMessages";
+import { TaxonomyPicker } from "@/app/components/TaxonomyPicker";
 
 const PUBLISH_PHRASES = [
   "Sending to Etsy…",
@@ -90,6 +91,7 @@ export default function PreviewClient({
 
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
+  const [taxonomyValid, setTaxonomyValid] = useState(true);
   const publishMessage = useProgressMessages(PUBLISH_PHRASES, publishing);
 
   // Template state
@@ -575,23 +577,16 @@ export default function PreviewClient({
             </div>
           </div>
 
-          {/* Hidden taxonomy input with note */}
+          {/* Taxonomy category picker */}
           <div className="space-y-1">
-            <label htmlFor="taxonomyId" className="text-sm font-medium" style={{ color: "var(--color-ink-900)" }}>
-              Taxonomy ID
+            <label className="text-sm font-medium" style={{ color: "var(--color-ink-900)" }}>
+              Category <span aria-hidden="true" style={{ color: "var(--color-error)" }}>*</span>
             </label>
-            <input
-              id="taxonomyId"
-              type="number"
+            <TaxonomyPicker
               value={taxonomyId}
-              onChange={(e) => setTaxonomyId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-              style={{ border: "1px solid var(--color-ink-200)", background: "var(--color-ink-50)" }}
-              aria-describedby="taxonomy-hint"
+              onChange={setTaxonomyId}
+              onValidChange={setTaxonomyValid}
             />
-            <p id="taxonomy-hint" className="text-xs" style={{ color: "var(--color-ink-600)" }}>
-              Default: 2078 (Art &amp; Collectibles › Prints). Find IDs at Etsy seller docs.
-            </p>
           </div>
 
           {/* Tags */}
@@ -707,7 +702,7 @@ export default function PreviewClient({
               </button>
               <button
                 type="submit"
-                disabled={publishing || !price || !shippingProfileId}
+                disabled={publishing || !price || !shippingProfileId || !taxonomyValid}
                 className="px-8 py-3 rounded-xl font-semibold text-sm text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: "var(--color-clay-700)" }}
               >
