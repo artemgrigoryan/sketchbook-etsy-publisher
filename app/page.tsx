@@ -1,65 +1,74 @@
-import Image from "next/image";
+import { auth } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import Link from "next/link";
 
-export default function Home() {
+export default async function Home() {
+  const session = await auth();
+  if (session?.user) {
+    redirect("/dashboard");
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
+    <div className="flex flex-col min-h-full" style={{ background: "var(--color-ink-50)" }}>
+      {/* Nav */}
+      <header className="flex items-center justify-between px-8 py-5" style={{ background: "var(--color-parchment)", borderBottom: "1px solid var(--color-ink-200)" }}>
+        <span className="text-2xl font-bold tracking-tight" style={{ fontFamily: "var(--font-playfair), Georgia, serif", color: "var(--color-clay-700)" }}>
+          SketchPublish
+        </span>
+        <Link
+          href="/auth/signin"
+          className="text-sm font-medium px-4 py-2 rounded-lg transition-colors"
+          style={{ color: "var(--color-clay-700)", background: "var(--color-clay-100)", border: "1px solid var(--color-clay-700)" }}
+        >
+          Sign in
+        </Link>
+      </header>
+
+      {/* Hero */}
+      <main className="flex flex-1 flex-col items-center justify-center text-center px-6 py-24 gap-8">
+        <div className="space-y-4 max-w-xl">
+          <p className="text-5xl" aria-hidden="true">✏️</p>
+          <h1 className="text-5xl font-bold leading-tight" style={{ fontFamily: "var(--font-playfair), Georgia, serif", color: "var(--color-ink-900)" }}>
+            Your art.<br />Your store.
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="text-lg leading-relaxed" style={{ color: "var(--color-ink-600)" }}>
+            Publish your sketchbooks to Etsy in minutes.
+            No copy-paste. No CSV. Just upload and go.
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        <Link
+          href="/auth/signin"
+          className="inline-flex items-center gap-3 px-8 py-4 rounded-xl text-white font-semibold text-lg transition-colors shadow-md"
+          style={{ background: "var(--color-clay-700)" }}
+        >
+          <span>📦</span>
+          Continue with Etsy
+        </Link>
+
+        {/* Feature cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 max-w-2xl mt-8 w-full">
+          {[
+            { icon: "📁", title: "Upload sketchbooks", desc: "Drag-and-drop your images in seconds" },
+            { icon: "👁️", title: "Preview your listing", desc: "See exactly how it looks on Etsy before publishing" },
+            { icon: "🚀", title: "Publish instantly", desc: "One click sends your listing live to your Etsy store" },
+          ].map((f) => (
+            <div
+              key={f.title}
+              className="flex flex-col items-center gap-2 p-6 rounded-xl text-center"
+              style={{ background: "var(--color-parchment)", border: "1px solid var(--color-ink-200)" }}
+            >
+              <span className="text-3xl" aria-hidden="true">{f.icon}</span>
+              <h2 className="font-semibold text-base" style={{ color: "var(--color-ink-900)" }}>{f.title}</h2>
+              <p className="text-sm" style={{ color: "var(--color-ink-600)" }}>{f.desc}</p>
+            </div>
+          ))}
         </div>
       </main>
+
+      <footer className="text-center py-6 text-sm" style={{ color: "var(--color-ink-600)", borderTop: "1px solid var(--color-ink-200)" }}>
+        © {new Date().getFullYear()} SketchPublish
+      </footer>
     </div>
   );
 }

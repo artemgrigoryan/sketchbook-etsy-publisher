@@ -1,26 +1,42 @@
 @import "tailwindcss";
 
+/* SketchPublish Design System */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Brand / Clay */
+  --color-clay-700: #8B4513;
+  --color-clay-500: #C1440E;
+  --color-clay-100: #FDF0E6;
+
+  /* Neutral / Ink */
+  --color-ink-900: #1C1816;
+  --color-ink-600: #5A534F;
+  --color-ink-200: #E8E0D8;
+  --color-ink-50:  #FAF8F6;
+
+  /* Status */
+  --color-published: #2E7D32;
+  --color-draft:     #78909C;
+  --color-pending:   #F57C00;
+  --color-error:     #C62828;
+
+  /* Accent */
+  --color-parchment: #F5ECD7;
+  --color-amber-400: #FFC107;
+
+  /* Legacy vars for Tailwind theme */
+  --background: #FAF8F6;
+  --foreground: #1C1816;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-playfair);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-inter), Inter, -apple-system, sans-serif;
 }
