@@ -57,7 +57,8 @@ const etsyProvider = {
 };
 
 export const authConfig: NextAuthConfig = {
-  providers: [etsyProvider],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  providers: [etsyProvider as any],
   callbacks: {
     async signIn({ user, account }) {
       if (!user.email) return false;

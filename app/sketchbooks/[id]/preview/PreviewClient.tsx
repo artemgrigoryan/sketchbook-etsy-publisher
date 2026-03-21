@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+
+const MAX_TAGS = 13;
 
 interface ShippingProfile {
   id: number;
@@ -52,6 +54,15 @@ export default function PreviewClient({
   const [whoMade, setWhoMade] = useState("i_did");
   const [whenMade, setWhenMade] = useState("2020_2024");
 
+  // Tags state
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
+  const [tagSuggestions, setTagSuggestions] = useState<{ tag: string; usageCount: number }[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
+  const tagInputRef = useRef<HTMLInputElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
 
@@ -77,6 +88,73 @@ export default function PreviewClient({
     loadProfiles();
   }, []);
 
+  // Fetch tag suggestions when input changes
+  const fetchSuggestions = useCallback(async (query: string) => {
+    if (tags.length >= MAX_TAGS) {
+      setTagSuggestions([]);
+      return;
+    }
+    try {
+      const url = query ? `/api/tags?q=${encodeURIComponent(query)}&limit=5` : "/api/tags?limit=5";
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        // Filter out tags already added
+        const filtered = (data.tags as { tag: string; usageCount: number }[]).filter(
+          (s) => !tags.includes(s.tag)
+        );
+        setTagSuggestions(filtered);
+      }
+    } catch {
+      // Non-critical — silently ignore
+    }
+  }, [tags]);
+
+  useEffect(() => {
+    if (tagInput.length >= 2 || (tagInput.length === 0 && showSuggestions)) {
+      fetchSuggestions(tagInput);
+    } else if (tagInput.length < 2) {
+      setTagSuggestions([]);
+    }
+  }, [tagInput, fetchSuggestions, showSuggestions]);
+
+  function addTag(tag: string) {
+    const cleaned = tag.trim().toLowerCase();
+    if (!cleaned || tags.includes(cleaned) || tags.length >= MAX_TAGS) return;
+    setTags((prev) => [...prev, cleaned]);
+    setTagInput("");
+    setTagSuggestions([]);
+    setShowSuggestions(false);
+    setActiveSuggestionIndex(-1);
+    tagInputRef.current?.focus();
+  }
+
+  function removeTag(tag: string) {
+    setTags((prev) => prev.filter((t) => t !== tag));
+  }
+
+  function handleTagKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      if (activeSuggestionIndex >= 0 && tagSuggestions[activeSuggestionIndex]) {
+        addTag(tagSuggestions[activeSuggestionIndex].tag);
+      } else if (tagInput.trim()) {
+        addTag(tagInput);
+      }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveSuggestionIndex((i) => Math.min(i + 1, tagSuggestions.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveSuggestionIndex((i) => Math.max(i - 1, -1));
+    } else if (e.key === "Escape") {
+      setShowSuggestions(false);
+      setActiveSuggestionIndex(-1);
+    } else if (e.key === "Backspace" && !tagInput && tags.length > 0) {
+      removeTag(tags[tags.length - 1]);
+    }
+  }
+
   async function handlePublish(e: React.FormEvent) {
     e.preventDefault();
     if (!price || !shippingProfileId) return;
@@ -93,6 +171,7 @@ export default function PreviewClient({
           taxonomyId: parseInt(taxonomyId),
           whoMade,
           whenMade,
+          tags,
         }),
       });
       const data = await res.json();
@@ -371,6 +450,99 @@ export default function PreviewClient({
             />
             <p id="taxonomy-hint" className="text-xs" style={{ color: "var(--color-ink-600)" }}>
               Default: 2078 (Art &amp; Collectibles › Prints). Find IDs at Etsy seller docs.
+            </p>
+          </div>
+
+          {/* Tags */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium" style={{ color: "var(--color-ink-900)" }}>
+              Tags{" "}
+              <span className="font-normal text-xs" style={{ color: "var(--color-ink-600)" }}>
+                ({tags.length}/{MAX_TAGS})
+              </span>
+            </label>
+
+            {/* Chip input area */}
+            <div
+              className="flex flex-wrap gap-1.5 px-3 py-2 rounded-lg min-h-[44px] cursor-text"
+              style={{ border: "1px solid var(--color-ink-200)", background: "var(--color-ink-50)" }}
+              onClick={() => tagInputRef.current?.focus()}
+            >
+              {tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium"
+                  style={{ background: "var(--color-clay-700)", color: "white" }}
+                >
+                  {tag}
+                  <button
+                    type="button"
+                    aria-label={`Remove tag ${tag}`}
+                    onClick={(e) => { e.stopPropagation(); removeTag(tag); }}
+                    className="leading-none opacity-80 hover:opacity-100"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {tags.length < MAX_TAGS && (
+                <input
+                  ref={tagInputRef}
+                  type="text"
+                  value={tagInput}
+                  onChange={(e) => {
+                    setTagInput(e.target.value);
+                    setShowSuggestions(true);
+                    setActiveSuggestionIndex(-1);
+                  }}
+                  onFocus={() => { setShowSuggestions(true); fetchSuggestions(tagInput); }}
+                  onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+                  onKeyDown={handleTagKeyDown}
+                  placeholder={tags.length === 0 ? "Type a tag and press Enter…" : ""}
+                  className="flex-1 min-w-[120px] outline-none bg-transparent text-sm"
+                  aria-label="Add tag"
+                  aria-autocomplete="list"
+                  aria-expanded={showSuggestions && tagSuggestions.length > 0}
+                  maxLength={45}
+                />
+              )}
+            </div>
+
+            {/* Suggestion chips */}
+            {showSuggestions && tagSuggestions.length > 0 && (
+              <div
+                ref={suggestionsRef}
+                className="flex gap-1.5 flex-wrap"
+                role="listbox"
+                aria-label="Tag suggestions"
+              >
+                {tagSuggestions.slice(0, 5).map((s, i) => (
+                  <button
+                    key={s.tag}
+                    type="button"
+                    role="option"
+                    aria-selected={activeSuggestionIndex === i}
+                    onMouseDown={(e) => { e.preventDefault(); addTag(s.tag); }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium transition-colors"
+                    style={{
+                      background: activeSuggestionIndex === i ? "var(--color-clay-700)" : "var(--color-ink-200)",
+                      color: activeSuggestionIndex === i ? "white" : "var(--color-ink-900)",
+                    }}
+                  >
+                    {s.tag}
+                    <span
+                      className="opacity-60 text-[10px]"
+                      aria-label={`used ${s.usageCount} times`}
+                    >
+                      · {s.usageCount}×
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <p className="text-xs" style={{ color: "var(--color-ink-600)" }}>
+              Up to 13 tags. Press Enter or comma to add. Suggestions drawn from your tag history.
             </p>
           </div>
 

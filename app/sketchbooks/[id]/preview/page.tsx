@@ -23,6 +23,7 @@ export default async function PreviewPage({ params }: Props) {
 
   const sketchbook = await prisma.sketchbook.findFirst({
     where: { id, userId: user.id },
+    include: { images: true },
   });
   if (!sketchbook) notFound();
 
@@ -33,7 +34,7 @@ export default async function PreviewPage({ params }: Props) {
           id: sketchbook.id,
           title: sketchbook.title,
           description: sketchbook.description,
-          images: sketchbook.images,
+          images: sketchbook.images.map((img) => img.url),
         }}
         shopName={user.name ?? "Your Shop"}
       />

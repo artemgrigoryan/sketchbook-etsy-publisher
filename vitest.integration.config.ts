@@ -8,6 +8,7 @@ export default defineConfig({
     include: ["__tests__/integration/**/*.test.ts"],
     // Integration tests must run serially — they share a real database
     pool: "forks",
+    // @ts-expect-error — poolOptions is supported at runtime but absent in the installed type stubs
     poolOptions: {
       forks: { singleFork: true },
     },

@@ -114,9 +114,9 @@ export async function POST(
     );
   }
 
-  const { price, shippingProfileId, quantity, taxonomyId, whoMade, whenMade } = result.data;
+  const { price, shippingProfileId, quantity, taxonomyId, whoMade, whenMade, tags } = result.data;
 
-  log.info("publish.start", { price, quantity, taxonomyId, shippingProfileId });
+  log.info("publish.start", { price, quantity, taxonomyId, shippingProfileId, tagCount: tags.length });
 
   // Create EtsyListing record to track the attempt
   const listing = await prisma.etsyListing.create({
@@ -166,6 +166,7 @@ export async function POST(
           is_supply: false,
           type: "fixed",
           state: "draft",
+          ...(tags.length > 0 ? { tags } : {}),
         }),
       }
     );
@@ -252,6 +253,20 @@ export async function POST(
         publishedAt: new Date(),
       },
     });
+
+    // Record tag usage — upsert each tag, incrementing count
+    if (tags.length > 0) {
+      await Promise.all(
+        tags.map((tag) =>
+          prisma.userTag.upsert({
+            where: { userId_tag: { userId: user.id, tag } },
+            create: { userId: user.id, tag, usageCount: 1 },
+            update: { usageCount: { increment: 1 } },
+          })
+        )
+      );
+      log.info("tags.recorded", { tagCount: tags.length });
+    }
 
     log.info("publish.success", { etsyListingId });
     recordMetric("publish.success", 1, { userId: user.id });

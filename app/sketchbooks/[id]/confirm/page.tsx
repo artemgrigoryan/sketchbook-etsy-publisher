@@ -31,6 +31,7 @@ export default async function ConfirmPage({ params, searchParams }: Props) {
         orderBy: { publishedAt: "desc" },
         take: 1,
       },
+      images: true,
     },
   });
   if (!sketchbook) notFound();
@@ -45,7 +46,7 @@ export default async function ConfirmPage({ params, searchParams }: Props) {
         sketchbook={{
           id: sketchbook.id,
           title: sketchbook.title,
-          images: sketchbook.images,
+          images: sketchbook.images.map((img) => img.url),
           price,
           etsyListingId,
         }}

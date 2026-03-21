@@ -20,7 +20,7 @@ export default async function DashboardPage() {
 
   const sketchbooks = await prisma.sketchbook.findMany({
     where: { userId: user.id },
-    include: { listings: { orderBy: { createdAt: "desc" }, take: 1 } },
+    include: { listings: { orderBy: { createdAt: "desc" }, take: 1 }, images: true },
     orderBy: { createdAt: "desc" },
   });
 
@@ -30,7 +30,7 @@ export default async function DashboardPage() {
       id: s.id,
       title: s.title,
       description: s.description,
-      images: s.images,
+      images: s.images.map((img) => img.url),
       createdAt: s.createdAt.toISOString(),
       status: listing?.status ?? "draft",
       price: listing?.price ?? null,

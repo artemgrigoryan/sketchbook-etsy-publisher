@@ -6,6 +6,8 @@ export const WHEN_MADE_VALUES = [
   "2000_2003", "1990s", "1980s", "1970s", "1960s", "1950s", "before_1950s",
 ] as const;
 
+export const MAX_TAGS = 13;
+
 export const PublishSchema = z.object({
   price: z
     .number({ error: "price (positive number) is required" })
@@ -29,6 +31,11 @@ export const PublishSchema = z.object({
   whenMade: z.enum(WHEN_MADE_VALUES, {
     error: `whenMade must be one of: ${WHEN_MADE_VALUES.join(", ")}`,
   }),
+  tags: z
+    .array(z.string().min(1).max(45))
+    .max(MAX_TAGS, `tags cannot exceed ${MAX_TAGS}`)
+    .optional()
+    .default([]),
 }).strict();
 
 export type PublishInput = z.infer<typeof PublishSchema>;
