@@ -98,7 +98,9 @@ export async function POST(
           when_made: "made_to_order",
           taxonomy_id: 2078, // Art & Collectibles > Prints
           shipping_profile_id: shippingProfileId,
-          state: "draft",
+          is_supply: false,
+          type: "fixed",
+          state: "active",
           images: sketchbook.images,
         }),
       }

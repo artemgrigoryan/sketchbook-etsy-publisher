@@ -85,7 +85,7 @@ All routes require authentication.
 |---|---|---|
 | GET | `/api/sketchbooks` | List all sketchbooks for the authenticated user |
 | POST | `/api/sketchbooks` | Create a new sketchbook entry |
-| POST | `/api/sketchbooks/:id/publish` | Publish a sketchbook as an Etsy listing |
+| POST | `/api/sketchbooks/:id/publish` | Publish a sketchbook as a live Etsy listing (state=active, no drafts) |
 
 #### POST /api/sketchbooks — body
 
@@ -106,6 +106,8 @@ All routes require authentication.
   "quantity": 1
 }
 ```
+
+> **Publish-only:** Listings are created as live (`state=active`) on Etsy immediately — no draft state. The listing type is `fixed` (not auction), currency is USD, and category is hardcoded to Art & Collectibles > Prints (`taxonomy_id: 2078`) for v1. Required Etsy OAuth scope: `listings_w`.
 
 ## Database Schema
 

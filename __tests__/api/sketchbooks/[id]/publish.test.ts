@@ -208,7 +208,11 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       })
     );
 
-    // Verify listing create
+    // Verify listing create with state=active (publish-only, no drafts)
+    const listingCallBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(listingCallBody.state).toBe("active");
+    expect(listingCallBody.is_supply).toBe(false);
+    expect(listingCallBody.type).toBe("fixed");
     expect(mockFetch).toHaveBeenCalledWith(
       "https://openapi.etsy.com/v3/application/shops/42/listings",
       expect.objectContaining({
