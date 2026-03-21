@@ -60,6 +60,13 @@ export default async function DashboardPage() {
           >
             <span aria-hidden="true">+</span> New Sketchbook
           </Link>
+          <Link
+            href="/settings/templates"
+            className="text-sm font-medium px-3 py-2 rounded-lg transition-colors"
+            style={{ color: "var(--color-ink-600)" }}
+          >
+            Templates
+          </Link>
           <form
             action={async () => {
               "use server";

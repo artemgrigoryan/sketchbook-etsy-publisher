@@ -19,6 +19,7 @@ model User {
   updatedAt        DateTime    @updatedAt
   sketchbooks      Sketchbook[]
   tags             UserTag[]
+  templates        ListingTemplate[]
 }
 
 model UserTag {
@@ -74,4 +75,22 @@ model EtsyListing {
   sketchbook     Sketchbook  @relation(fields: [sketchbookId], references: [id], onDelete: Cascade)
 
   @@index([sketchbookId])
+}
+
+model ListingTemplate {
+  id                String   @id @default(cuid())
+  userId            String
+  name              String
+  price             Float?
+  quantity          Int      @default(1)
+  shippingProfileId Int?
+  taxonomyId        Int      @default(2078)
+  whoMade           String   @default("i_did")
+  whenMade          String   @default("2020_2024")
+  tags              String[]
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

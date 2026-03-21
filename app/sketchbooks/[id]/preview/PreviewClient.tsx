@@ -19,6 +19,18 @@ interface Sketchbook {
   images: string[];
 }
 
+interface ListingTemplate {
+  id: string;
+  name: string;
+  price: number | null;
+  quantity: number;
+  shippingProfileId: number | null;
+  taxonomyId: number;
+  whoMade: string;
+  whenMade: string;
+  tags: string[];
+}
+
 const WHO_MADE_OPTIONS = [
   { value: "i_did", label: "I did" },
   { value: "someone_else", label: "Someone else" },
@@ -36,9 +48,11 @@ const WHEN_MADE_OPTIONS = [
 export default function PreviewClient({
   sketchbook,
   shopName,
+  hasPublishedListing,
 }: {
   sketchbook: Sketchbook;
   shopName: string;
+  hasPublishedListing: boolean;
 }) {
   const router = useRouter();
   const [activeImage, setActiveImage] = useState(0);
@@ -66,6 +80,16 @@ export default function PreviewClient({
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
 
+  // Template state
+  const [templates, setTemplates] = useState<ListingTemplate[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateSaveError, setTemplateSaveError] = useState("");
+  const [templateSaveSuccess, setTemplateSaveSuccess] = useState(false);
+
   useEffect(() => {
     async function loadProfiles() {
       try {
@@ -87,6 +111,16 @@ export default function PreviewClient({
     }
     loadProfiles();
   }, []);
+
+  useEffect(() => {
+    if (!hasPublishedListing) return;
+    setLoadingTemplates(true);
+    fetch("/api/templates")
+      .then((r) => r.ok ? r.json() : { templates: [] })
+      .then((d) => setTemplates(d.templates ?? []))
+      .catch(() => {})
+      .finally(() => setLoadingTemplates(false));
+  }, [hasPublishedListing]);
 
   // Fetch tag suggestions when input changes
   const fetchSuggestions = useCallback(async (query: string) => {
@@ -117,6 +151,60 @@ export default function PreviewClient({
       setTagSuggestions([]);
     }
   }, [tagInput, fetchSuggestions, showSuggestions]);
+
+  function applyTemplate(templateId: string) {
+    const tpl = templates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    setSelectedTemplateId(templateId);
+    if (tpl.price != null) setPrice(String(tpl.price));
+    setQuantity(String(tpl.quantity));
+    if (tpl.shippingProfileId != null) setShippingProfileId(String(tpl.shippingProfileId));
+    setTaxonomyId(String(tpl.taxonomyId));
+    setWhoMade(tpl.whoMade);
+    setWhenMade(tpl.whenMade);
+    setTags(tpl.tags);
+  }
+
+  async function handleSaveTemplate() {
+    if (!templateName.trim()) {
+      setTemplateSaveError("Template name is required.");
+      return;
+    }
+    setSavingTemplate(true);
+    setTemplateSaveError("");
+    try {
+      const res = await fetch("/api/templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: templateName.trim(),
+          price: price ? parseFloat(price) : undefined,
+          quantity: parseInt(quantity) || 1,
+          shippingProfileId: shippingProfileId ? parseInt(shippingProfileId) : undefined,
+          taxonomyId: parseInt(taxonomyId) || 2078,
+          whoMade,
+          whenMade,
+          tags,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTemplateSaveError(data.error ?? "Failed to save template.");
+        return;
+      }
+      setTemplates((prev) => [data.template, ...prev]);
+      setTemplateSaveSuccess(true);
+      setTimeout(() => {
+        setShowSaveModal(false);
+        setTemplateName("");
+        setTemplateSaveSuccess(false);
+      }, 1500);
+    } catch {
+      setTemplateSaveError("Network error. Please try again.");
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
 
   function addTag(tag: string) {
     const cleaned = tag.trim().toLowerCase();
@@ -298,9 +386,31 @@ export default function PreviewClient({
 
         {/* Publish form */}
         <form onSubmit={handlePublish} className="rounded-xl p-6 space-y-6" style={{ background: "white", border: "1px solid var(--color-ink-200)" }}>
-          <h2 className="font-semibold text-base" style={{ color: "var(--color-ink-900)" }}>
-            Publish Settings
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold text-base" style={{ color: "var(--color-ink-900)" }}>
+              Publish Settings
+            </h2>
+            {hasPublishedListing && !loadingTemplates && templates.length > 0 && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="template-select" className="text-xs font-medium" style={{ color: "var(--color-ink-600)" }}>
+                  Use template:
+                </label>
+                <select
+                  id="template-select"
+                  value={selectedTemplateId}
+                  onChange={(e) => applyTemplate(e.target.value)}
+                  className="text-xs px-2 py-1.5 rounded-lg outline-none"
+                  style={{ border: "1px solid var(--color-ink-200)", background: "var(--color-ink-50)", color: "var(--color-ink-900)" }}
+                  aria-label="Load a saved template"
+                >
+                  <option value="">— Select template —</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
 
           {publishError && (
             <div
@@ -547,7 +657,7 @@ export default function PreviewClient({
           </div>
 
           {/* Actions */}
-          <div className="flex gap-3 justify-between pt-2">
+          <div className="flex gap-3 justify-between pt-2 flex-wrap">
             <Link
               href="/upload"
               className="px-6 py-3 rounded-xl font-medium text-sm transition-colors"
@@ -555,17 +665,97 @@ export default function PreviewClient({
             >
               ← Edit Details
             </Link>
-            <button
-              type="submit"
-              disabled={publishing || !price || !shippingProfileId}
-              className="px-8 py-3 rounded-xl font-semibold text-sm text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ background: "var(--color-clay-700)" }}
-            >
-              {publishing ? "Publishing…" : "Publish to Etsy Store →"}
-            </button>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => { setShowSaveModal(true); setTemplateSaveError(""); setTemplateName(""); setTemplateSaveSuccess(false); }}
+                className="px-5 py-3 rounded-xl font-medium text-sm transition-colors"
+                style={{ background: "var(--color-ink-200)", color: "var(--color-ink-900)" }}
+              >
+                Save as Template
+              </button>
+              <button
+                type="submit"
+                disabled={publishing || !price || !shippingProfileId}
+                className="px-8 py-3 rounded-xl font-semibold text-sm text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ background: "var(--color-clay-700)" }}
+              >
+                {publishing ? "Publishing…" : "Publish to Etsy Store →"}
+              </button>
+            </div>
           </div>
         </form>
       </main>
+
+      {/* Save as Template modal */}
+      {showSaveModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(0,0,0,0.4)" }}
+          onClick={(e) => { if (e.target === e.currentTarget) setShowSaveModal(false); }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-title"
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl p-6 space-y-4"
+            style={{ background: "white" }}
+          >
+            <h2 id="modal-title" className="font-semibold text-base" style={{ color: "var(--color-ink-900)" }}>
+              Save as Template
+            </h2>
+            <p className="text-sm" style={{ color: "var(--color-ink-600)" }}>
+              Give this template a name so you can reuse these settings on future listings.
+            </p>
+            <div className="space-y-1">
+              <label htmlFor="template-name" className="text-sm font-medium" style={{ color: "var(--color-ink-900)" }}>
+                Template name
+              </label>
+              <input
+                id="template-name"
+                type="text"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveTemplate(); } }}
+                maxLength={100}
+                placeholder="e.g. Watercolor 8x10 Print"
+                className="w-full px-4 py-2 rounded-lg text-sm outline-none focus:ring-2"
+                style={{ border: "1px solid var(--color-ink-200)", background: "white" }}
+                autoFocus
+              />
+            </div>
+            {templateSaveError && (
+              <p className="text-xs" style={{ color: "var(--color-error)" }} role="alert">
+                {templateSaveError}
+              </p>
+            )}
+            {templateSaveSuccess && (
+              <p className="text-xs font-medium" style={{ color: "var(--color-published)" }} role="status">
+                ✓ Template saved!
+              </p>
+            )}
+            <div className="flex gap-3 justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSaveModal(false)}
+                className="px-4 py-2 rounded-lg text-sm font-medium"
+                style={{ background: "var(--color-ink-200)", color: "var(--color-ink-900)" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveTemplate}
+                disabled={savingTemplate || !templateName.trim()}
+                className="px-4 py-2 rounded-lg text-sm font-semibold text-white disabled:opacity-50"
+                style={{ background: "var(--color-clay-700)" }}
+              >
+                {savingTemplate ? "Saving…" : "Save Template"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

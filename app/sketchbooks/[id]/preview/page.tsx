@@ -27,6 +27,11 @@ export default async function PreviewPage({ params }: Props) {
   });
   if (!sketchbook) notFound();
 
+  // Progressive disclosure: only show "Use Template" if user has published at least 1 listing
+  const publishedCount = await prisma.etsyListing.count({
+    where: { sketchbook: { userId: user.id }, status: "published" },
+  });
+
   return (
     <div className="flex flex-col min-h-full" style={{ background: "var(--color-ink-50)" }}>
       <PreviewClient
@@ -37,6 +42,7 @@ export default async function PreviewPage({ params }: Props) {
           images: sketchbook.images.map((img) => img.url),
         }}
         shopName={user.name ?? "Your Shop"}
+        hasPublishedListing={publishedCount > 0}
       />
     </div>
   );
