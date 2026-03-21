@@ -18,10 +18,12 @@ const mockPrisma = prisma as unknown as ReturnType<typeof mockDeep<PrismaClient>
 
 beforeEach(() => {
   mockReset(mockPrisma);
+  process.env.TOKEN_ENCRYPTION_KEY = "a".repeat(64);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  delete process.env.TOKEN_ENCRYPTION_KEY;
 });
 
 describe("authConfig", () => {
@@ -63,6 +65,11 @@ describe("authConfig", () => {
 
     it("upserts user on sign in with all token fields", async () => {
       mockPrisma.user.upsert.mockResolvedValue({} as any);
+      // Mock the shop fetch that happens during sign-in
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ results: [{ shop_id: 42 }] }),
+      }));
 
       const result = await signIn({
         user: { email: "user@example.com", name: "Jane Doe" },
@@ -84,18 +91,23 @@ describe("authConfig", () => {
         where: { email: "user@example.com" },
         update: expect.objectContaining({
           name: "Jane Doe",
-          etsyAccessToken: "access-123",
-          etsyRefreshToken: "refresh-456",
+          // Tokens are encrypted at rest — check they are NOT stored as plaintext
+          etsyAccessToken: expect.stringContaining(":"),
+          etsyRefreshToken: expect.stringContaining(":"),
           etsyTokenExpiry: new Date(1700000000 * 1000),
         }),
         create: expect.objectContaining({
           email: "user@example.com",
           name: "Jane Doe",
-          etsyAccessToken: "access-123",
-          etsyRefreshToken: "refresh-456",
+          etsyAccessToken: expect.stringContaining(":"),
+          etsyRefreshToken: expect.stringContaining(":"),
           etsyTokenExpiry: new Date(1700000000 * 1000),
         }),
       });
+      // Verify tokens are NOT stored as plaintext
+      const upsertCall = mockPrisma.user.upsert.mock.calls[0][0];
+      expect(upsertCall.update.etsyAccessToken).not.toBe("access-123");
+      expect(upsertCall.update.etsyRefreshToken).not.toBe("refresh-456");
     });
 
     it("upserts user with null token fields when no account tokens", async () => {

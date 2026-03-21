@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mockDeep, mockReset } from "vitest-mock-extended";
 import type { PrismaClient, User } from "@prisma/client";
+import { encrypt } from "@/lib/encrypt";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
@@ -16,14 +17,25 @@ import {
 
 const mockPrisma = prisma as unknown as ReturnType<typeof mockDeep<PrismaClient>>;
 
+// Test encryption key: 64 hex chars = 32 bytes
+const TEST_KEY = "a".repeat(64);
+
 function makeUser(overrides: Partial<User> = {}): User {
+  const accessToken = overrides.etsyAccessToken !== undefined
+    ? overrides.etsyAccessToken
+    : encrypt("access-token"); // store encrypted
+  const refreshToken = overrides.etsyRefreshToken !== undefined
+    ? overrides.etsyRefreshToken
+    : encrypt("refresh-token"); // store encrypted
+
   return {
     id: "user-1",
     email: "user@example.com",
     name: "Test User",
-    etsyAccessToken: "access-token",
-    etsyRefreshToken: "refresh-token",
+    etsyAccessToken: accessToken,
+    etsyRefreshToken: refreshToken,
     etsyTokenExpiry: new Date(Date.now() + 60 * 60 * 1000), // 1 hour from now
+    etsyShopId: "shop-123",
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -33,14 +45,16 @@ function makeUser(overrides: Partial<User> = {}): User {
 beforeEach(() => {
   mockReset(mockPrisma);
   process.env.ETSY_CLIENT_ID = "test-client-id";
+  process.env.TOKEN_ENCRYPTION_KEY = TEST_KEY;
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  delete process.env.TOKEN_ENCRYPTION_KEY;
 });
 
 describe("refreshEtsyToken", () => {
-  it("calls Etsy token endpoint, stores new tokens, and returns new access token", async () => {
+  it("calls Etsy token endpoint, stores encrypted tokens, and returns new access token", async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -63,15 +77,19 @@ describe("refreshEtsyToken", () => {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
       })
     );
-    // Verify DB updated with new tokens
+    // Verify DB updated with ENCRYPTED tokens (not plaintext)
     expect(mockPrisma.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
       data: expect.objectContaining({
-        etsyAccessToken: "new-access-token",
-        etsyRefreshToken: "new-refresh-token",
+        etsyAccessToken: expect.stringContaining(":"), // encrypted format: iv:tag:ciphertext
+        etsyRefreshToken: expect.stringContaining(":"),
         etsyTokenExpiry: expect.any(Date),
       }),
     });
+    // Verify the stored values are NOT the plaintext tokens
+    const updateCall = mockPrisma.user.update.mock.calls[0][0].data;
+    expect(updateCall.etsyAccessToken).not.toBe("new-access-token");
+    expect(updateCall.etsyRefreshToken).not.toBe("new-refresh-token");
   });
 
   it("throws EtsyTokenExpiredError when Etsy returns non-ok response", async () => {
@@ -86,14 +104,14 @@ describe("refreshEtsyToken", () => {
 });
 
 describe("getValidEtsyToken", () => {
-  it("returns existing access token when not near expiry", async () => {
+  it("decrypts and returns existing access token when not near expiry", async () => {
     const user = makeUser({
       etsyTokenExpiry: new Date(Date.now() + 30 * 60 * 1000), // 30 min from now
     });
 
     const token = await getValidEtsyToken(user);
 
-    expect(token).toBe("access-token");
+    expect(token).toBe("access-token"); // decrypted value
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
 

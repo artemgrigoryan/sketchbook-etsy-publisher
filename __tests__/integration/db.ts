@@ -2,14 +2,24 @@
  * Integration test database utilities.
  * Uses a real PostgreSQL database (sketchbook_test).
  * Set DATABASE_URL env var before importing this module.
+ *
+ * IMPORTANT: This module must be imported (or vi.mock'd) BEFORE importing route
+ * handlers, so that the globalThis.prisma singleton is set before lib/prisma.ts
+ * is evaluated.
  */
 import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+
+const dbUrl =
+  process.env.DATABASE_URL ??
+  "postgresql://paperclip:paperclip@db:5432/sketchbook_test";
 
 export const testDb = new PrismaClient({
-  datasourceUrl:
-    process.env.DATABASE_URL ??
-    "postgresql://paperclip:paperclip@db:5432/sketchbook_test",
+  adapter: new PrismaPg({ connectionString: dbUrl }),
 });
+
+// Inject testDb as the singleton so lib/prisma.ts reuses it
+(globalThis as unknown as { prisma: PrismaClient }).prisma = testDb;
 
 /** Remove all rows between tests to ensure isolation. */
 export async function resetDatabase(): Promise<void> {

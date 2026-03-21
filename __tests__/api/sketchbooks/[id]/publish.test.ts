@@ -142,6 +142,33 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     expect(body.error).toMatch(/sketchbook not found/i);
   });
 
+  // IDOR / Broken Access Control (OWASP A01)
+  // User A must not be able to publish User B's sketchbook even if they know or guess the ID.
+  it("prevents IDOR: User A cannot publish User B's sketchbook by guessing the ID", async () => {
+    // User A is authenticated
+    const userA = { id: "user-a", email: "user-a@example.com", etsyAccessToken: "token-a", etsyRefreshToken: "refresh-a", etsyShopId: "shop-a" };
+    mockAuth.mockResolvedValue({ user: { email: userA.email } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(userA as any);
+
+    // findFirst returns null because sketchbook "sb-user-b" belongs to user-b, not user-a
+    mockPrisma.sketchbook.findFirst.mockResolvedValue(null);
+
+    const res = await POST(makeRequest("sb-user-b", validBody), makeParams("sb-user-b"));
+
+    // Must be blocked — 404 (ownership enforced at DB query level, no existence leak)
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/sketchbook not found/i);
+
+    // Confirm the DB query included the authenticated user's ID as an ownership filter
+    expect(mockPrisma.sketchbook.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ id: "sb-user-b", userId: userA.id }) })
+    );
+
+    // Confirm Etsy was never called — no listing created on behalf of User B
+    expect(mockPrisma.etsyListing.create).not.toHaveBeenCalled();
+  });
+
   // --- price validation ---
   it("returns 400 when price is missing", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);

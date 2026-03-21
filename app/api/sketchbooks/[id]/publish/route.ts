@@ -3,6 +3,8 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenExpiredError } from "@/lib/etsy-client";
+import { logger } from "@/lib/logger";
+import { captureException, recordMetric } from "@/lib/monitoring";
 
 const WHO_MADE_VALUES = ["i_did", "someone_else", "collective"] as const;
 const WHEN_MADE_VALUES = [
@@ -47,6 +49,8 @@ export async function POST(
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+  const log = logger.child({ userId: user.id, sketchbookId: id, route: "POST /api/sketchbooks/[id]/publish" });
+
   // Use stored shopId — fetched during OAuth sign-in
   if (!user.etsyShopId) {
     return NextResponse.json(
@@ -63,8 +67,10 @@ export async function POST(
       return NextResponse.json({ error: err.message }, { status: 403 });
     }
     if (err instanceof EtsyTokenExpiredError) {
+      log.warn("etsy.token.expired", {}, err);
       return NextResponse.json({ error: err.message }, { status: 401 });
     }
+    captureException(err, { userId: user.id, sketchbookId: id, route: "POST /api/sketchbooks/[id]/publish" });
     throw err;
   }
 
@@ -93,6 +99,8 @@ export async function POST(
 
   const { price, shippingProfileId, quantity, taxonomyId, whoMade, whenMade } = result.data;
 
+  log.info("publish.start", { price, quantity, taxonomyId, shippingProfileId });
+
   // Create EtsyListing record to track the attempt
   const listing = await prisma.etsyListing.create({
     data: {
@@ -104,6 +112,14 @@ export async function POST(
 
   try {
     // Create Etsy listing using stored shopId
+    log.info("etsy.listing.create.request", {
+      shopId: user.etsyShopId,
+      quantity,
+      taxonomyId,
+      shippingProfileId,
+      // Note: price and tokens intentionally omitted from logs
+    });
+
     const listingRes = await fetch(
       `https://openapi.etsy.com/v3/application/shops/${user.etsyShopId}/listings`,
       {
@@ -135,9 +151,17 @@ export async function POST(
       }
     );
 
+    log.info("etsy.listing.create.response", { status: listingRes.status });
+
     if (!listingRes.ok) {
-      const err = await listingRes.json();
-      throw new Error(err.error_description ?? "Failed to create Etsy listing");
+      const errBody = await listingRes.json();
+      log.error("etsy.listing.create.error", {
+        status: listingRes.status,
+        errorDescription: errBody.error_description,
+        errorCode: errBody.error,
+      });
+      recordMetric("publish.failure", 1, { userId: user.id, reason: "etsy_api_error" });
+      throw new Error(errBody.error_description ?? "Failed to create Etsy listing");
     }
 
     const etsyData = await listingRes.json();
@@ -151,12 +175,22 @@ export async function POST(
       },
     });
 
+    log.info("publish.success", { etsyListingId: String(etsyData.listing_id) });
+    recordMetric("publish.success", 1, { userId: user.id });
+
     return NextResponse.json(updatedListing, { status: 201 });
   } catch (error) {
     await prisma.etsyListing.update({
       where: { id: listing.id },
       data: { status: "failed" },
     });
+
+    // Capture unexpected errors (not Etsy API error responses)
+    if (!(error instanceof Error && error.message.startsWith("Failed to create"))) {
+      captureException(error, { userId: user.id, sketchbookId: id, route: "POST /api/sketchbooks/[id]/publish" });
+    }
+
+    recordMetric("publish.failure", 1, { userId: user.id, reason: "exception" });
 
     const message = error instanceof Error ? error.message : "Unknown error";
     return NextResponse.json({ error: message }, { status: 502 });

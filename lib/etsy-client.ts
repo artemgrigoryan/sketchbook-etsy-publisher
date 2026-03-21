@@ -1,5 +1,7 @@
 import { prisma } from "./prisma";
+import { logger } from "./logger";
 import type { User } from "@prisma/client";
+import { encrypt, decrypt } from "./encrypt";
 
 const ETSY_TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token";
 // Refresh if token expires within 5 minutes
@@ -18,6 +20,9 @@ interface EtsyTokenResponse {
  * Throws if the refresh fails (e.g. refresh token expired after 90 days).
  */
 export async function refreshEtsyToken(userId: string, refreshToken: string): Promise<string> {
+  const log = logger.child({ userId });
+  log.info("etsy.token.refresh.start");
+
   const res = await fetch(ETSY_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -29,8 +34,11 @@ export async function refreshEtsyToken(userId: string, refreshToken: string): Pr
   });
 
   if (!res.ok) {
+    log.error("etsy.token.refresh.failed", { status: res.status });
     throw new EtsyTokenExpiredError("Etsy refresh token is invalid or expired. Please re-authenticate with Etsy.");
   }
+
+  log.info("etsy.token.refresh.success");
 
   const data = (await res.json()) as EtsyTokenResponse;
   const newExpiry = new Date(Date.now() + data.expires_in * 1000);
@@ -38,8 +46,8 @@ export async function refreshEtsyToken(userId: string, refreshToken: string): Pr
   await prisma.user.update({
     where: { id: userId },
     data: {
-      etsyAccessToken: data.access_token,
-      etsyRefreshToken: data.refresh_token,
+      etsyAccessToken: encrypt(data.access_token),
+      etsyRefreshToken: encrypt(data.refresh_token),
       etsyTokenExpiry: newExpiry,
     },
   });
@@ -62,10 +70,10 @@ export async function getValidEtsyToken(user: User): Promise<string> {
     user.etsyTokenExpiry.getTime() - Date.now() < REFRESH_BUFFER_MS;
 
   if (!needsRefresh) {
-    return user.etsyAccessToken;
+    return decrypt(user.etsyAccessToken);
   }
 
-  return refreshEtsyToken(user.id, user.etsyRefreshToken);
+  return refreshEtsyToken(user.id, decrypt(user.etsyRefreshToken));
 }
 
 export class EtsyNotConnectedError extends Error {

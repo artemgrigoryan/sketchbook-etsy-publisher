@@ -2,6 +2,7 @@ import NextAuth from "next-auth";
 import type { NextAuthConfig, Session } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import { prisma } from "./prisma";
+import { encrypt } from "./encrypt";
 
 interface EtsyProfile {
   user_id: number;
@@ -76,12 +77,16 @@ export const authConfig: NextAuthConfig = {
         }
       }
 
+      // Encrypt tokens at rest — decrypt in etsy-client.ts when making API calls
+      const encryptedAccessToken = account?.access_token ? encrypt(account.access_token) : undefined;
+      const encryptedRefreshToken = account?.refresh_token ? encrypt(account.refresh_token) : undefined;
+
       await prisma.user.upsert({
         where: { email: user.email },
         update: {
           name: user.name,
-          etsyAccessToken: account?.access_token,
-          etsyRefreshToken: account?.refresh_token,
+          etsyAccessToken: encryptedAccessToken,
+          etsyRefreshToken: encryptedRefreshToken,
           etsyTokenExpiry: account?.expires_at
             ? new Date(account.expires_at * 1000)
             : null,
@@ -90,8 +95,8 @@ export const authConfig: NextAuthConfig = {
         create: {
           email: user.email,
           name: user.name,
-          etsyAccessToken: account?.access_token,
-          etsyRefreshToken: account?.refresh_token,
+          etsyAccessToken: encryptedAccessToken,
+          etsyRefreshToken: encryptedRefreshToken,
           etsyTokenExpiry: account?.expires_at
             ? new Date(account.expires_at * 1000)
             : null,
