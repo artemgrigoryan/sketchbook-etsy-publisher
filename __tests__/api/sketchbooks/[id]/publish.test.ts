@@ -396,7 +396,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       userId: "user-1",
       title: "My Artwork",
       description: "Beautiful art",
-      images: ["img1.jpg"],
+      images: [{ id: "img-1", url: "img1.jpg", filename: "img1.jpg", size: 1000, mimeType: "image/jpeg", sketchbookId: "sb-1", createdAt: new Date() }],
     } as any);
 
     const pendingListing = { id: "listing-1", status: "pending" };
@@ -488,7 +488,11 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       userId: "user-1",
       title: "My Art",
       description: null,
-      images: ["img1.jpg", "img2.jpg", "img3.jpg"],
+      images: [
+        { id: "img-1", url: "img1.jpg", filename: "img1.jpg", size: 1000, mimeType: "image/jpeg", sketchbookId: "sb-1", createdAt: new Date() },
+        { id: "img-2", url: "img2.jpg", filename: "img2.jpg", size: 1000, mimeType: "image/jpeg", sketchbookId: "sb-1", createdAt: new Date() },
+        { id: "img-3", url: "img3.jpg", filename: "img3.jpg", size: 1000, mimeType: "image/jpeg", sketchbookId: "sb-1", createdAt: new Date() },
+      ],
     } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
@@ -692,7 +696,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       userId: "user-1",
       title: "My Art",
       description: null,
-      images: ["img1.jpg"],
+      images: [{ id: "img-1", url: "img1.jpg", filename: "img1.jpg", size: 1000, mimeType: "image/jpeg", sketchbookId: "sb-1", createdAt: new Date() }],
     } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);

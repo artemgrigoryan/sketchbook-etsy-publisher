@@ -1,41 +1,53 @@
 import { NextRequest, NextResponse } from "next/server";
 
 /**
- * Rate limiting middleware for API routes.
+ * Rate limiting middleware for API routes (DAR-51).
  *
- * Uses an in-memory sliding-window counter keyed by IP address.
- * Limits: 60 requests per minute on general API routes, 10/min on the publish endpoint.
+ * Uses @upstash/ratelimit (sliding-window, Redis-backed) in production.
+ * Falls back to an in-memory store when UPSTASH_REDIS_REST_URL is not set
+ * so local development works without Redis.
  *
- * IMPORTANT — production caveat: This in-memory store is per-process. On serverless
- * platforms (Vercel) where each invocation may be a fresh process, state does not persist
- * between requests. For production rate limiting, replace this with a Redis-backed store
- * (e.g. @upstash/ratelimit with Upstash Redis, or @vercel/kv). The current implementation
- * provides meaningful protection in single-process environments (local dev, Docker, Node servers)
- * and documents intent for distributed replacement.
+ * Limits:
+ *  - General API routes: 60 requests / minute per IP
+ *  - Publish endpoint:   10 requests / minute per IP (Etsy API, side-effects)
+ *
+ * Required env vars (production):
+ *  UPSTASH_REDIS_REST_URL   — from Upstash console or Vercel KV integration
+ *  UPSTASH_REDIS_REST_TOKEN — from Upstash console or Vercel KV integration
  */
+
+// ── Shared result type ───────────────────────────────────────────────────────
+
+interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  resetAt: number; // epoch ms
+}
+
+// ── In-memory fallback (local dev only) ─────────────────────────────────────
 
 interface RateLimitWindow {
   count: number;
   resetAt: number;
 }
 
-const store = new Map<string, RateLimitWindow>();
+const memStore = new Map<string, RateLimitWindow>();
 
-// Clean up expired entries periodically to prevent unbounded memory growth.
+// Prune expired entries to prevent unbounded growth.
 setInterval(() => {
   const now = Date.now();
-  for (const [key, window] of store.entries()) {
-    if (window.resetAt < now) store.delete(key);
+  for (const [key, window] of memStore.entries()) {
+    if (window.resetAt < now) memStore.delete(key);
   }
 }, 60_000);
 
-function checkLimit(key: string, maxRequests: number, windowMs: number): { allowed: boolean; remaining: number; resetAt: number } {
+function checkMemoryLimit(key: string, maxRequests: number, windowMs: number): RateLimitResult {
   const now = Date.now();
-  const existing = store.get(key);
+  const existing = memStore.get(key);
 
   if (!existing || existing.resetAt < now) {
     const resetAt = now + windowMs;
-    store.set(key, { count: 1, resetAt });
+    memStore.set(key, { count: 1, resetAt });
     return { allowed: true, remaining: maxRequests - 1, resetAt };
   }
 
@@ -44,7 +56,63 @@ function checkLimit(key: string, maxRequests: number, windowMs: number): { allow
   return { allowed, remaining: Math.max(0, maxRequests - existing.count), resetAt: existing.resetAt };
 }
 
-export function middleware(request: NextRequest) {
+// ── Redis-backed limiter (production) ───────────────────────────────────────
+
+let upstashLimiterGeneral: import("@upstash/ratelimit").Ratelimit | null = null;
+let upstashLimiterPublish: import("@upstash/ratelimit").Ratelimit | null = null;
+
+function getUpstashLimiters() {
+  if (upstashLimiterGeneral && upstashLimiterPublish) {
+    return { general: upstashLimiterGeneral, publish: upstashLimiterPublish };
+  }
+
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+
+  // Dynamic import to avoid bundling Redis client in local-dev builds
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Ratelimit } = require("@upstash/ratelimit") as typeof import("@upstash/ratelimit");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Redis } = require("@upstash/redis") as typeof import("@upstash/redis");
+
+  const redis = new Redis({ url, token });
+
+  upstashLimiterGeneral = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(60, "1 m"),
+    prefix: "rl:api",
+  });
+
+  upstashLimiterPublish = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(10, "1 m"),
+    prefix: "rl:publish",
+  });
+
+  return { general: upstashLimiterGeneral, publish: upstashLimiterPublish };
+}
+
+async function checkRedisLimit(
+  key: string,
+  isPublish: boolean
+): Promise<RateLimitResult | null> {
+  const limiters = getUpstashLimiters();
+  if (!limiters) return null;
+
+  const limiter = isPublish ? limiters.publish : limiters.general;
+  const result = await limiter.limit(key);
+
+  return {
+    allowed: result.success,
+    remaining: result.remaining,
+    resetAt: result.reset,
+  };
+}
+
+// ── Middleware ───────────────────────────────────────────────────────────────
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Only rate-limit API routes
@@ -58,13 +126,17 @@ export function middleware(request: NextRequest) {
     request.headers.get("x-real-ip") ??
     "unknown";
 
-  // Stricter limit for the publish endpoint (calls Etsy API, has side effects)
   const isPublish = pathname.includes("/publish");
   const maxRequests = isPublish ? 10 : 60;
-  const windowMs = 60_000; // 1 minute
-
+  const windowMs = 60_000;
   const key = `${ip}:${isPublish ? "publish" : "api"}`;
-  const { allowed, remaining, resetAt } = checkLimit(key, maxRequests, windowMs);
+
+  // Try Redis first; fall back to in-memory
+  const result =
+    (await checkRedisLimit(key, isPublish)) ??
+    checkMemoryLimit(key, maxRequests, windowMs);
+
+  const { allowed, remaining, resetAt } = result;
 
   const headers = new Headers();
   headers.set("X-RateLimit-Limit", String(maxRequests));

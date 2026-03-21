@@ -89,10 +89,13 @@ export const authConfig: NextAuthConfig = {
       const encryptedAccessToken = account?.access_token ? encrypt(account.access_token) : undefined;
       const encryptedRefreshToken = account?.refresh_token ? encrypt(account.refresh_token) : undefined;
 
+      const etsyUserId = account?.providerAccountId ?? null;
+
       await prisma.user.upsert({
         where: { email: user.email },
         update: {
           name: user.name,
+          etsyUserId,
           etsyAccessToken: encryptedAccessToken,
           etsyRefreshToken: encryptedRefreshToken,
           etsyTokenExpiry: account?.expires_at
@@ -103,6 +106,7 @@ export const authConfig: NextAuthConfig = {
         create: {
           email: user.email,
           name: user.name,
+          etsyUserId,
           etsyAccessToken: encryptedAccessToken,
           etsyRefreshToken: encryptedRefreshToken,
           etsyTokenExpiry: account?.expires_at

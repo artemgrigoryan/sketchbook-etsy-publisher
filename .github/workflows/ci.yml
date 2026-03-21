@@ -35,6 +35,10 @@ jobs:
       - run: npx prisma migrate deploy
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/sketchbook_test
+      - name: Verify no pending migrations
+        run: npx prisma migrate status
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/sketchbook_test
       - run: npx vitest run --coverage
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/sketchbook_test

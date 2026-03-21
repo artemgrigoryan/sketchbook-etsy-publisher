@@ -7,6 +7,9 @@ import Link from "next/link";
 const TITLE_MAX = 140;
 const DESC_MAX = 2000;
 const TAGS_MAX = 13;
+const MAX_IMAGES = 10;
+const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 export default function UploadClient() {
   const router = useRouter();
@@ -14,13 +17,13 @@ export default function UploadClient() {
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
-  const [imageUrls, setImageUrls] = useState<string[]>([]);
-  const [urlInput, setUrlInput] = useState("");
-  const [urlError, setUrlError] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState("");
   const tagInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   function addTag() {
     const t = tagInput.trim();
@@ -38,26 +41,30 @@ export default function UploadClient() {
     setTags(tags.filter((t) => t !== tag));
   }
 
-  function addImageUrl() {
-    const url = urlInput.trim();
-    if (!url) return;
-    try {
-      new URL(url);
-    } catch {
-      setUrlError("Please enter a valid URL");
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    setFileError("");
+    for (const file of files) {
+      if (!ALLOWED_TYPES.has(file.type)) {
+        setFileError("Only JPEG, PNG, and WebP images are supported");
+        return;
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        setFileError("Each image must be 10 MB or smaller");
+        return;
+      }
+    }
+    const combined = [...selectedFiles, ...files];
+    if (combined.length > MAX_IMAGES) {
+      setFileError(`Maximum ${MAX_IMAGES} images per sketchbook`);
       return;
     }
-    if (imageUrls.includes(url)) {
-      setUrlError("This URL has already been added");
-      return;
-    }
-    setImageUrls([...imageUrls, url]);
-    setUrlInput("");
-    setUrlError("");
+    setSelectedFiles(combined);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  function removeImage(url: string) {
-    setImageUrls(imageUrls.filter((u) => u !== url));
+  function removeFile(index: number) {
+    setSelectedFiles(selectedFiles.filter((_, i) => i !== index));
   }
 
   function validate(): boolean {
@@ -75,13 +82,13 @@ export default function UploadClient() {
     setSubmitting(true);
     setServerError("");
     try {
+      // Step 1: create sketchbook
       const res = await fetch("/api/sketchbooks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim(),
           description: description.trim() || undefined,
-          images: imageUrls,
         }),
       });
       if (!res.ok) {
@@ -90,6 +97,22 @@ export default function UploadClient() {
         return;
       }
       const sketchbook = await res.json();
+
+      // Step 2: upload each selected file
+      for (const file of selectedFiles) {
+        const formData = new FormData();
+        formData.append("image", file);
+        const imgRes = await fetch(`/api/sketchbooks/${sketchbook.id}/images`, {
+          method: "POST",
+          body: formData,
+        });
+        if (!imgRes.ok) {
+          const data = await imgRes.json();
+          setServerError(data.error ?? "Failed to upload image. Please try again.");
+          return;
+        }
+      }
+
       router.push(`/sketchbooks/${sketchbook.id}/preview`);
     } catch {
       setServerError("Network error. Please try again.");
@@ -146,57 +169,48 @@ export default function UploadClient() {
               Images
             </h2>
             <p className="text-sm" style={{ color: "var(--color-ink-600)" }}>
-              Add images by URL. Direct file upload coming soon.
+              Upload up to {MAX_IMAGES} images (JPEG, PNG, or WebP, max 10 MB each).
             </p>
-            <div className="flex gap-2">
+            <div>
               <input
-                type="url"
-                value={urlInput}
-                onChange={(e) => { setUrlInput(e.target.value); setUrlError(""); }}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addImageUrl(); } }}
-                placeholder="https://example.com/image.jpg"
-                className="flex-1 px-4 py-2 rounded-lg text-sm border outline-none focus:ring-2"
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={handleFileChange}
+                disabled={selectedFiles.length >= MAX_IMAGES}
+                className="block w-full text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:cursor-pointer cursor-pointer"
                 style={{
-                  border: urlError ? "1px solid var(--color-error)" : "1px solid var(--color-ink-200)",
-                  background: "white",
+                  color: "var(--color-ink-600)",
                 }}
-                aria-label="Image URL"
-                aria-describedby={urlError ? "url-error" : undefined}
-                aria-invalid={!!urlError}
+                aria-label="Upload images"
+                aria-describedby={fileError ? "file-error" : undefined}
+                aria-invalid={!!fileError}
               />
-              <button
-                type="button"
-                onClick={addImageUrl}
-                className="px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-                style={{ background: "var(--color-clay-100)", color: "var(--color-clay-700)" }}
-              >
-                + Add
-              </button>
             </div>
-            {urlError && (
-              <p id="url-error" className="text-xs" style={{ color: "var(--color-error)" }}>
-                {urlError}
+            {fileError && (
+              <p id="file-error" className="text-xs" style={{ color: "var(--color-error)" }} role="alert">
+                {fileError}
               </p>
             )}
-            {imageUrls.length > 0 && (
-              <ul className="flex gap-3 flex-wrap" role="list" aria-label="Added images">
-                {imageUrls.map((url, i) => (
-                  <li key={url} className="relative" role="listitem">
+            {selectedFiles.length > 0 && (
+              <ul className="flex gap-3 flex-wrap" role="list" aria-label="Selected images">
+                {selectedFiles.map((file, i) => (
+                  <li key={`${file.name}-${i}`} className="relative" role="listitem">
                     <div
                       className="w-20 h-20 rounded-lg overflow-hidden flex items-center justify-center"
                       style={{ background: "var(--color-parchment)", border: "1px solid var(--color-ink-200)" }}
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={url}
+                        src={URL.createObjectURL(file)}
                         alt={`Image ${i + 1}`}
                         className="w-full h-full object-cover"
-                        onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
                       />
                     </div>
                     <button
                       type="button"
-                      onClick={() => removeImage(url)}
+                      onClick={() => removeFile(i)}
                       className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold text-white"
                       style={{ background: "var(--color-error)" }}
                       aria-label={`Remove image ${i + 1}`}

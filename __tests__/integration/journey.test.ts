@@ -9,19 +9,22 @@
  *
  * Run with:
  *   DATABASE_URL=postgresql://paperclip:paperclip@db:5432/sketchbook_test \
- *   npx vitest run __tests__/integration/journey.test.ts
+ *   TOKEN_ENCRYPTION_KEY=<64-char-hex> \
+ *   vitest run __tests__/integration/journey.test.ts
  */
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+
+// ── IMPORTANT: db.ts must be imported first. It sets globalThis.prisma
+// before lib/prisma.ts is loaded, so route handlers connect to the test DB. ──
 import { testDb, resetDatabase, createTestUser } from "./db";
 
-// ── Auth mock: we still mock next-auth since OAuth is external ─────────────
+// ── Auth mock: still mock next-auth since OAuth is external ─────────────
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
 }));
 
-// ── NO prisma mock — we use the real DB via DATABASE_URL ──────────────────
 import { auth } from "@/lib/auth";
 import { GET as getSketchbooks, POST as createSketchbook } from "@/app/api/sketchbooks/route";
 import { POST as publishSketchbook } from "@/app/api/sketchbooks/[id]/publish/route";
@@ -29,6 +32,14 @@ import { POST as publishSketchbook } from "@/app/api/sketchbooks/[id]/publish/ro
 const mockAuth = vi.mocked(auth);
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+function sketchbooksGetRequest(params?: Record<string, string>) {
+  const url = new URL("http://localhost/api/sketchbooks");
+  if (params) {
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  }
+  return new NextRequest(url);
+}
 
 function sketchbooksRequest(body: unknown) {
   return new NextRequest("http://localhost/api/sketchbooks", {
@@ -53,32 +64,39 @@ function publishParams(id: string) {
   return { params: Promise.resolve({ id }) };
 }
 
+/** Valid publish payload per current PublishSchema */
+const VALID_PUBLISH_BODY = {
+  price: 25.99,
+  shippingProfileId: 77777,
+  quantity: 1,
+  taxonomyId: 2078,
+  whoMade: "i_did",
+  whenMade: "made_to_order",
+};
+
 /**
- * Build a mock fetch that handles the Etsy API calls in order:
- *   1. GET /v3/application/users/me/shops -> { results: [{ shop_id }] }
- *   2. POST /v3/application/shops/{shopId}/listings -> { listing_id }
+ * Build a mock fetch for the single Etsy listing create call.
+ * (The route now uses stored etsyShopId, so no shop fetch is needed.)
  */
-function mockEtsyPublishFetch(shopId: number, listingId: number) {
-  return vi.fn()
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ results: [{ shop_id: shopId }] }),
-    })
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ listing_id: listingId }),
-    });
+function mockEtsyListingFetch(listingId: number) {
+  return vi.fn().mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ listing_id: listingId }),
+  });
 }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────
 
 beforeAll(async () => {
-  // Verify we're pointing at the test database
   const url = process.env.DATABASE_URL ?? "postgresql://paperclip:paperclip@db:5432/sketchbook_test";
   if (!url.includes("sketchbook_test")) {
     throw new Error(`Integration tests must run against sketchbook_test, got: ${url}`);
   }
   process.env.ETSY_CLIENT_ID = "test-client-id";
+  // TOKEN_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)
+  if (!process.env.TOKEN_ENCRYPTION_KEY) {
+    process.env.TOKEN_ENCRYPTION_KEY = "0".repeat(64);
+  }
 });
 
 afterAll(async () => {
@@ -98,7 +116,7 @@ beforeEach(async () => {
 describe("unauthenticated requests", () => {
   it("GET /api/sketchbooks returns 401", async () => {
     mockAuth.mockResolvedValue(null as any);
-    const res = await getSketchbooks();
+    const res = await getSketchbooks(sketchbooksGetRequest());
     expect(res.status).toBe(401);
   });
 
@@ -110,7 +128,10 @@ describe("unauthenticated requests", () => {
 
   it("POST /api/sketchbooks/[id]/publish returns 401", async () => {
     mockAuth.mockResolvedValue(null as any);
-    const res = await publishSketchbook(publishRequest("sb-1", { price: 10, shippingProfileId: 99 }), publishParams("sb-1"));
+    const res = await publishSketchbook(
+      publishRequest("sb-1", VALID_PUBLISH_BODY),
+      publishParams("sb-1")
+    );
     expect(res.status).toBe(401);
   });
 });
@@ -165,7 +186,7 @@ describe("POST /api/sketchbooks", () => {
     ]);
   });
 
-  it("returns 400 for missing title", async () => {
+  it("returns 400 for missing title — no DB record created", async () => {
     const user = await createTestUser();
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
@@ -174,7 +195,6 @@ describe("POST /api/sketchbooks", () => {
     const body = await res.json();
     expect(body.error).toMatch(/title/i);
 
-    // No DB record created
     const count = await testDb.sketchbook.count({ where: { userId: user.id } });
     expect(count).toBe(0);
   });
@@ -189,15 +209,14 @@ describe("GET /api/sketchbooks", () => {
     const user = await createTestUser();
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
-    // Create sketchbooks via DB directly
     await testDb.sketchbook.create({ data: { userId: user.id, title: "Book A" } });
     await testDb.sketchbook.create({ data: { userId: user.id, title: "Book B" } });
 
-    const res = await getSketchbooks();
+    const res = await getSketchbooks(sketchbooksGetRequest());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toHaveLength(2);
-    const titles = body.map((s: { title: string }) => s.title);
+    expect(body.data).toHaveLength(2);
+    const titles = body.data.map((s: { title: string }) => s.title);
     expect(titles).toContain("Book A");
     expect(titles).toContain("Book B");
   });
@@ -210,31 +229,31 @@ describe("GET /api/sketchbooks", () => {
     await testDb.sketchbook.create({ data: { userId: user1.id, title: "User1 Book" } });
     await testDb.sketchbook.create({ data: { userId: user2.id, title: "User2 Book" } });
 
-    const res = await getSketchbooks();
+    const res = await getSketchbooks(sketchbooksGetRequest());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toHaveLength(1);
-    expect(body[0].title).toBe("User1 Book");
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].title).toBe("User1 Book");
   });
 
   it("returns empty array when user has no sketchbooks", async () => {
     const user = await createTestUser();
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
-    const res = await getSketchbooks();
+    const res = await getSketchbooks(sketchbooksGetRequest());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual([]);
+    expect(body.data).toEqual([]);
   });
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-// 4. Publish sketchbook — full 2-step Etsy API call sequence
+// 4. Publish sketchbook — Etsy listing creation
 // ══════════════════════════════════════════════════════════════════════════
 
 describe("POST /api/sketchbooks/[id]/publish", () => {
   it("successfully publishes and writes EtsyListing record to DB", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ etsyShopId: "etsy-shop-42" });
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
     const sketchbook = await testDb.sketchbook.create({
@@ -246,11 +265,10 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       },
     });
 
-    const mockFetch = mockEtsyPublishFetch(12345, 999888);
-    vi.stubGlobal("fetch", mockFetch);
+    vi.stubGlobal("fetch", mockEtsyListingFetch(999888));
 
     const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 25.99, shippingProfileId: 77777 }),
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
       publishParams(sketchbook.id)
     );
 
@@ -269,48 +287,60 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     expect(dbListing!.sketchbookId).toBe(sketchbook.id);
   });
 
-  it("calls Etsy API with correct shop and state=active", async () => {
-    const user = await createTestUser();
+  it("calls Etsy listing API with correct payload: state=active, price Money object, correct scopes", async () => {
+    const plainAccessToken = "plain-access-token-123";
+    const user = await createTestUser({
+      rawAccessToken: plainAccessToken,
+      etsyShopId: "shop-99",
+    });
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
     const sketchbook = await testDb.sketchbook.create({
       data: { userId: user.id, title: "Art Prints", description: "Nice art" },
     });
 
-    const mockFetch = mockEtsyPublishFetch(99, 100);
+    const mockFetch = mockEtsyListingFetch(100);
     vi.stubGlobal("fetch", mockFetch);
 
     await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 10.0, shippingProfileId: 55 }),
+      publishRequest(sketchbook.id, {
+        price: 10.50,
+        shippingProfileId: 55,
+        quantity: 3,
+        taxonomyId: 2078,
+        whoMade: "i_did",
+        whenMade: "made_to_order",
+      }),
       publishParams(sketchbook.id)
     );
 
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-
-    // Step 1: shop fetch
+    // Single Etsy API call (shop ID from stored etsyShopId, not fetched)
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockFetch.mock.calls[0][0]).toBe(
-      "https://openapi.etsy.com/v3/application/users/me/shops"
+      "https://openapi.etsy.com/v3/application/shops/shop-99/listings"
     );
-    expect(mockFetch.mock.calls[0][1].headers.Authorization).toBe(
-      `Bearer ${user.etsyAccessToken}`
-    );
-    expect(mockFetch.mock.calls[0][1].headers["x-api-key"]).toBe("test-client-id");
 
-    // Step 2: listing create
-    expect(mockFetch.mock.calls[1][0]).toBe(
-      "https://openapi.etsy.com/v3/application/shops/99/listings"
-    );
-    const listingBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    const listingBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    // state=active (direct publish, no draft)
     expect(listingBody.state).toBe("active");
+    // Price as Money object (amount in cents)
+    expect(listingBody.price).toEqual({ amount: 1050, divisor: 100, currency_code: "USD" });
     expect(listingBody.title).toBe("Art Prints");
     expect(listingBody.shipping_profile_id).toBe(55);
-    expect(listingBody.price).toBe(10.0);
+    expect(listingBody.quantity).toBe(3);
+    expect(listingBody.taxonomy_id).toBe(2078);
+    expect(listingBody.who_made).toBe("i_did");
+    expect(listingBody.when_made).toBe("made_to_order");
     expect(listingBody.is_supply).toBe(false);
     expect(listingBody.type).toBe("fixed");
+
+    // Auth header uses decrypted token
+    expect(mockFetch.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${plainAccessToken}`);
+    expect(mockFetch.mock.calls[0][1].headers["x-api-key"]).toBe("test-client-id");
   });
 
-  it("marks listing as failed when Etsy shop fetch returns error, not 500", async () => {
-    const user = await createTestUser();
+  it("marks listing as failed and returns 502 (not 500) when Etsy returns error", async () => {
+    const user = await createTestUser({ etsyShopId: "shop-123" });
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
     const sketchbook = await testDb.sketchbook.create({
@@ -320,18 +350,19 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({
       ok: false,
       status: 422,
-      json: async () => ({ error_description: "Shop not found" }),
+      json: async () => ({ error_description: "Missing required field" }),
     }));
 
     const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 10, shippingProfileId: 99 }),
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
       publishParams(sketchbook.id)
     );
 
-    // Should return 502 (upstream error), not 500
+    // Must return 502 (upstream error), not 500 (unhandled exception)
     expect(res.status).toBe(502);
     const body = await res.json();
     expect(body.error).toBeTruthy();
+    expect(body.error).not.toMatch(/Error:/);
 
     // DB listing should be marked failed
     const listings = await testDb.etsyListing.findMany({ where: { sketchbookId: sketchbook.id } });
@@ -339,34 +370,72 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     expect(listings[0].status).toBe("failed");
   });
 
-  it("returns 502 not 500 when Etsy returns 422 on listing creation", async () => {
-    const user = await createTestUser();
+  it("Etsy 422 surfaces as 502 with user-friendly error message, not a raw stack trace", async () => {
+    const user = await createTestUser({ etsyShopId: "shop-123" });
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
     const sketchbook = await testDb.sketchbook.create({
       data: { userId: user.id, title: "Bad Listing" },
     });
 
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 422,
-        json: async () => ({ error_description: "taxonomy_id is required" }),
-      })
-    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      json: async () => ({ error_description: "taxonomy_id is required" }),
+    }));
 
     const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 10, shippingProfileId: 99 }),
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
       publishParams(sketchbook.id)
     );
 
-    // Etsy 422 must surface as 502 (upstream error) not 500 (server error)
+    // 502 not 500 (502 = bad gateway, expected for upstream API error)
     expect(res.status).toBe(502);
     const body = await res.json();
     expect(body.error).toBe("taxonomy_id is required");
-    // The error message should be user-friendly, not an internal stack trace
+    // No internal stack trace in error response
     expect(body.error).not.toMatch(/Error:/);
+    expect(body.error).not.toMatch(/at Module/);
+  });
+
+  it("returns 403 when user has no etsyShopId", async () => {
+    const user = await createTestUser({ etsyShopId: null });
+    mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
+
+    const sketchbook = await testDb.sketchbook.create({
+      data: { userId: user.id, title: "No Shop" },
+    });
+
+    const res = await publishSketchbook(
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
+      publishParams(sketchbook.id)
+    );
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/etsy shop/i);
+  });
+
+  it("returns 403 when user has no Etsy connection", async () => {
+    const user = await createTestUser({
+      etsyAccessToken: null,
+      etsyRefreshToken: null,
+      etsyShopId: "shop-123",
+    });
+    mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
+
+    const sketchbook = await testDb.sketchbook.create({
+      data: { userId: user.id, title: "Unconnected" },
+    });
+
+    const res = await publishSketchbook(
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
+      publishParams(sketchbook.id)
+    );
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/etsy/i);
   });
 
   it("returns 404 when sketchbook does not belong to user", async () => {
@@ -378,35 +447,12 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       data: { userId: user2.id, title: "Other User Book" },
     });
 
-    vi.stubGlobal("fetch", vi.fn());
-
     const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 10, shippingProfileId: 99 }),
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
       publishParams(sketchbook.id)
     );
 
     expect(res.status).toBe(404);
-  });
-
-  it("returns 403 when user has no Etsy connection", async () => {
-    const user = await createTestUser({
-      etsyAccessToken: null,
-      etsyRefreshToken: null,
-    });
-    mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
-
-    const sketchbook = await testDb.sketchbook.create({
-      data: { userId: user.id, title: "Unconnected" },
-    });
-
-    const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 10, shippingProfileId: 99 }),
-      publishParams(sketchbook.id)
-    );
-
-    expect(res.status).toBe(403);
-    const body = await res.json();
-    expect(body.error).toMatch(/etsy/i);
   });
 });
 
@@ -416,11 +462,12 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
 
 describe("token refresh", () => {
   it("transparently refreshes an expired token and proceeds with publish", async () => {
-    // User has an expired access token
+    const plainRefreshToken = "valid-refresh-token";
     const user = await createTestUser({
-      etsyAccessToken: "expired-access-token",
-      etsyRefreshToken: "valid-refresh-token",
+      rawAccessToken: "expired-access-token",
+      rawRefreshToken: plainRefreshToken,
       etsyTokenExpiry: new Date(Date.now() - 1000), // expired 1 second ago
+      etsyShopId: "shop-777",
     });
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
@@ -432,8 +479,7 @@ describe("token refresh", () => {
 
     // fetch calls in order:
     // 1. Token refresh (POST to Etsy token URL)
-    // 2. GET shops
-    // 3. POST listing
+    // 2. POST listing create
     const mockFetch = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -445,16 +491,12 @@ describe("token refresh", () => {
       })
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ results: [{ shop_id: 777 }] }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
         json: async () => ({ listing_id: 55555 }),
       });
     vi.stubGlobal("fetch", mockFetch);
 
     const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 15, shippingProfileId: 100 }),
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
       publishParams(sketchbook.id)
     );
 
@@ -462,24 +504,27 @@ describe("token refresh", () => {
     const body = await res.json();
     expect(body.status).toBe("published");
 
-    // Verify new token was stored in DB
+    // New tokens were stored in DB (encrypted)
     const updatedUser = await testDb.user.findUnique({ where: { id: user.id } });
-    expect(updatedUser!.etsyAccessToken).toBe(newAccessToken);
-    expect(updatedUser!.etsyRefreshToken).toBe("new-refresh-token");
+    expect(updatedUser!.etsyAccessToken).not.toBeNull();
+    expect(updatedUser!.etsyRefreshToken).not.toBeNull();
+    // Stored as ciphertext — not equal to plaintext
+    expect(updatedUser!.etsyAccessToken).not.toBe(newAccessToken);
 
-    // Token refresh request used the refresh token
+    // Token refresh request used the correct (decrypted) refresh token
     const refreshCall = mockFetch.mock.calls[0];
     expect(refreshCall[0]).toBe("https://api.etsy.com/v3/public/oauth/token");
     const refreshBody = new URLSearchParams(refreshCall[1].body);
     expect(refreshBody.get("grant_type")).toBe("refresh_token");
-    expect(refreshBody.get("refresh_token")).toBe("valid-refresh-token");
+    expect(refreshBody.get("refresh_token")).toBe(plainRefreshToken);
   });
 
   it("returns 401 when refresh token is expired", async () => {
     const user = await createTestUser({
-      etsyAccessToken: "expired-access-token",
-      etsyRefreshToken: "expired-refresh-token",
+      rawAccessToken: "expired-access-token",
+      rawRefreshToken: "expired-refresh-token",
       etsyTokenExpiry: new Date(Date.now() - 1000),
+      etsyShopId: "shop-123",
     });
     mockAuth.mockResolvedValue({ user: { email: user.email } } as any);
 
@@ -494,7 +539,7 @@ describe("token refresh", () => {
     }));
 
     const res = await publishSketchbook(
-      publishRequest(sketchbook.id, { price: 10, shippingProfileId: 99 }),
+      publishRequest(sketchbook.id, VALID_PUBLISH_BODY),
       publishParams(sketchbook.id)
     );
 
@@ -510,7 +555,6 @@ describe("token refresh", () => {
 
 describe("full user journey", () => {
   it("user creates two sketchbooks, lists them, and publishes one", async () => {
-    // Simulate a user whose record was written by the OAuth signIn callback
     const user = await createTestUser({
       email: "artist@example.com",
       name: "Jane Artist",
@@ -533,18 +577,17 @@ describe("full user journey", () => {
     expect(createRes2.status).toBe(201);
     const sb2 = await createRes2.json();
 
-    // Step 3: List — should see both
-    const listRes = await getSketchbooks();
+    // Step 3: List — both are visible
+    const listRes = await getSketchbooks(sketchbooksGetRequest());
     expect(listRes.status).toBe(200);
     const list = await listRes.json();
-    expect(list).toHaveLength(2);
+    expect(list.data).toHaveLength(2);
 
     // Step 4: Publish the first sketchbook
-    const mockFetch = mockEtsyPublishFetch(42, 101010);
-    vi.stubGlobal("fetch", mockFetch);
+    vi.stubGlobal("fetch", mockEtsyListingFetch(101010));
 
     const publishRes = await publishSketchbook(
-      publishRequest(sb1.id, { price: 29.99, shippingProfileId: 8888 }),
+      publishRequest(sb1.id, VALID_PUBLISH_BODY),
       publishParams(sb1.id)
     );
     expect(publishRes.status).toBe(201);
@@ -552,7 +595,7 @@ describe("full user journey", () => {
     expect(publishBody.status).toBe("published");
     expect(publishBody.etsyListingId).toBe("101010");
 
-    // Verify only the published sketchbook has a listing
+    // Only the published sketchbook has a listing
     const listings = await testDb.etsyListing.findMany({
       where: { sketchbook: { userId: user.id } },
     });

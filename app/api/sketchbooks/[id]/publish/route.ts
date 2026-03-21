@@ -108,6 +108,7 @@ export async function POST(
 
   const sketchbook = await prisma.sketchbook.findFirst({
     where: { id, userId: user.id },
+    include: { images: true },
   });
 
   if (!sketchbook) {
@@ -205,7 +206,7 @@ export async function POST(
       log.info("etsy.images.upload.start", { etsyListingId, imageCount: sketchbook.images.length });
 
       for (let i = 0; i < sketchbook.images.length; i++) {
-        const imageUrl = sketchbook.images[i];
+        const imageUrl = sketchbook.images[i].url;
         const imgRes = await fetch(
           `${ETSY_API}/shops/${user.etsyShopId}/listings/${etsyListingId}/images`,
           {

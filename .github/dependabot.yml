@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Alert on next-auth updates but require manual review — beta dependency
+    allow:
+      - dependency-name: "next-auth"
+    labels:
+      - "dependencies"
+      - "security"
