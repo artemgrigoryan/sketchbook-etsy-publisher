@@ -47,6 +47,18 @@ export async function POST(
     );
   }
 
+  if (
+    !shippingProfileId ||
+    typeof shippingProfileId !== "number" ||
+    !Number.isInteger(shippingProfileId) ||
+    shippingProfileId <= 0
+  ) {
+    return NextResponse.json(
+      { error: "shippingProfileId (positive integer) is required" },
+      { status: 400 }
+    );
+  }
+
   // Create EtsyListing record to track the attempt
   const listing = await prisma.etsyListing.create({
     data: {

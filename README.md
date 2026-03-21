@@ -99,6 +99,12 @@ All routes require authentication.
 
 #### POST /api/sketchbooks/:id/publish — body
 
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `price` | number | **yes** | Listing price in USD (positive) |
+| `shippingProfileId` | integer | **yes** | Etsy shipping profile ID — must exist in your Etsy shop. Find yours via Etsy Shop Manager > Settings > Shipping settings. |
+| `quantity` | integer | no | Number of items available (default: 1) |
+
 ```json
 {
   "price": 29.99,
@@ -107,7 +113,7 @@ All routes require authentication.
 }
 ```
 
-> **Publish-only:** Listings are created as live (`state=active`) on Etsy immediately — no draft state. The listing type is `fixed` (not auction), currency is USD, and category is hardcoded to Art & Collectibles > Prints (`taxonomy_id: 2078`) for v1. Required Etsy OAuth scope: `listings_w`.
+> **Publish-only:** Listings are created as live (`state=active`) on Etsy immediately — no draft state. The listing type is `fixed` (not auction), currency is USD, and category is hardcoded to Art & Collectibles > Prints (`taxonomy_id: 2078`) for v1. `who_made` is hardcoded to `i_did` and `when_made` to `made_to_order`. Required Etsy OAuth scope: `listings_w`.
 
 ## Database Schema
 
