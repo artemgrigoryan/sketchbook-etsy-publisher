@@ -18,13 +18,20 @@ export default async function DashboardPage() {
 
   if (!user) redirect("/auth/signin");
 
-  const sketchbooks = await prisma.sketchbook.findMany({
+  const PAGE_SIZE = 20;
+
+  const rawSketchbooks = await prisma.sketchbook.findMany({
     where: { userId: user.id },
     include: { listings: { orderBy: { createdAt: "desc" }, take: 1 }, images: true },
     orderBy: { createdAt: "desc" },
+    take: PAGE_SIZE + 1,
   });
 
-  const data = sketchbooks.map((s) => {
+  const hasMore = rawSketchbooks.length > PAGE_SIZE;
+  const page = hasMore ? rawSketchbooks.slice(0, PAGE_SIZE) : rawSketchbooks;
+  const nextCursor = hasMore ? page[page.length - 1].id : null;
+
+  const data = page.map((s) => {
     const listing = s.listings[0] ?? null;
     return {
       id: s.id,
@@ -89,7 +96,12 @@ export default async function DashboardPage() {
         <h1 className="text-2xl font-bold mb-6" style={{ fontFamily: "var(--font-playfair), Georgia, serif", color: "var(--color-ink-900)" }}>
           My Sketchbooks
         </h1>
-        <DashboardClient sketchbooks={data} userName={user.name ?? "Artist"} />
+        <DashboardClient
+          initialSketchbooks={data}
+          initialNextCursor={nextCursor}
+          initialHasMore={hasMore}
+          userName={user.name ?? "Artist"}
+        />
       </main>
     </div>
   );

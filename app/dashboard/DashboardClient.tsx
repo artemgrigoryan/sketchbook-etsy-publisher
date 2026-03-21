@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import Link from "next/link";
 
 interface Sketchbook {
@@ -104,13 +104,57 @@ const FILTERS = ["all", "published", "draft", "pending"] as const;
 type Filter = typeof FILTERS[number];
 
 export default function DashboardClient({
-  sketchbooks,
+  initialSketchbooks,
+  initialNextCursor,
+  initialHasMore,
   userName,
 }: {
-  sketchbooks: Sketchbook[];
+  initialSketchbooks: Sketchbook[];
+  initialNextCursor: string | null;
+  initialHasMore: boolean;
   userName: string;
 }) {
+  const [sketchbooks, setSketchbooks] = useState<Sketchbook[]>(initialSketchbooks);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadError("");
+    try {
+      const res = await fetch(`/api/sketchbooks?cursor=${encodeURIComponent(nextCursor)}`);
+      if (!res.ok) throw new Error(`${res.status}`);
+      const json = await res.json();
+      const newItems: Sketchbook[] = (json.data ?? []).map((s: {
+        id: string; title: string; description: string | null;
+        images: { url: string }[]; createdAt: string;
+        listings: { status: string; price: number | null; etsyListingId: string | null }[];
+      }) => {
+        const listing = s.listings?.[0] ?? null;
+        return {
+          id: s.id,
+          title: s.title,
+          description: s.description,
+          images: s.images.map((img) => img.url),
+          createdAt: s.createdAt,
+          status: listing?.status ?? "draft",
+          price: listing?.price ?? null,
+          etsyListingId: listing?.etsyListingId ?? null,
+        };
+      });
+      setSketchbooks((prev) => [...prev, ...newItems]);
+      setNextCursor(json.nextCursor ?? null);
+      setHasMore(json.hasMore ?? false);
+    } catch {
+      setLoadError("Failed to load more sketchbooks. Please try again.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [nextCursor, loadingMore]);
 
   const visible = filter === "all"
     ? sketchbooks
@@ -183,6 +227,26 @@ export default function DashboardClient({
             </Link>
           </li>
         </ul>
+      )}
+
+      {/* Load more */}
+      {hasMore && filter === "all" && (
+        <div className="flex flex-col items-center gap-2 pt-4">
+          {loadError && (
+            <p className="text-sm" style={{ color: "var(--color-error)" }} role="alert">
+              {loadError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="px-6 py-2.5 rounded-xl font-semibold text-sm transition-colors disabled:opacity-50"
+            style={{ background: "var(--color-ink-200)", color: "var(--color-ink-900)" }}
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </button>
+        </div>
       )}
     </div>
   );
