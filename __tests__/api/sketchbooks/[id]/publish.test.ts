@@ -1,0 +1,380 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mockDeep, mockReset } from "vitest-mock-extended";
+import type { PrismaClient } from "@prisma/client";
+import { NextRequest } from "next/server";
+
+vi.mock("@/lib/auth", () => ({
+  auth: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: mockDeep<PrismaClient>(),
+}));
+
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { POST } from "@/app/api/sketchbooks/[id]/publish/route";
+
+const mockAuth = vi.mocked(auth);
+const mockPrisma = prisma as unknown as ReturnType<typeof mockDeep<PrismaClient>>;
+
+function makeRequest(sketchbookId: string, body: unknown) {
+  return new NextRequest(
+    `http://localhost/api/sketchbooks/${sketchbookId}/publish`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    }
+  );
+}
+
+function makeParams(id: string) {
+  return { params: Promise.resolve({ id }) };
+}
+
+beforeEach(() => {
+  mockReset(mockPrisma);
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("POST /api/sketchbooks/[id]/publish", () => {
+  it("returns 401 when unauthenticated", async () => {
+    mockAuth.mockResolvedValue(null as any);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toBe("Unauthorized");
+  });
+
+  it("returns 401 when session has no email", async () => {
+    mockAuth.mockResolvedValue({ user: {} } as any);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 when user not found in DB", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/user not found/i);
+  });
+
+  it("returns 403 when user has no Etsy access token", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      email: "test@example.com",
+      etsyAccessToken: null,
+    } as any);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/etsy/i);
+  });
+
+  it("returns 404 when sketchbook not found or not owned by user", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      email: "test@example.com",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue(null);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/sketchbook not found/i);
+  });
+
+  it("returns 400 when price is missing", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const res = await POST(makeRequest("sb-1", {}), makeParams("sb-1"));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/price/i);
+  });
+
+  it("returns 400 when price is zero", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const res = await POST(makeRequest("sb-1", { price: 0 }), makeParams("sb-1"));
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 when price is negative", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const res = await POST(makeRequest("sb-1", { price: -5 }), makeParams("sb-1"));
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 when price is a string", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const res = await POST(makeRequest("sb-1", { price: "10" }), makeParams("sb-1"));
+    expect(res.status).toBe(400);
+  });
+
+  it("successfully publishes listing to Etsy", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Artwork",
+      description: "Beautiful art",
+      images: ["img1.jpg"],
+    } as any);
+
+    const pendingListing = { id: "listing-1", status: "pending" };
+    mockPrisma.etsyListing.create.mockResolvedValue(pendingListing as any);
+
+    const publishedListing = { id: "listing-1", status: "published", etsyListingId: "etsy-999" };
+    mockPrisma.etsyListing.update.mockResolvedValue(publishedListing as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ results: [{ shop_id: 42 }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ listing_id: 999 }),
+      });
+    vi.stubGlobal("fetch", mockFetch);
+    process.env.ETSY_CLIENT_ID = "test-client-id";
+
+    const res = await POST(makeRequest("sb-1", { price: 25.99 }), makeParams("sb-1"));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.status).toBe("published");
+
+    // Verify shop fetch
+    expect(mockFetch).toHaveBeenCalledWith(
+      "https://openapi.etsy.com/v3/application/users/me/shops",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer token-abc",
+        }),
+      })
+    );
+
+    // Verify listing create
+    expect(mockFetch).toHaveBeenCalledWith(
+      "https://openapi.etsy.com/v3/application/shops/42/listings",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer token-abc",
+        }),
+      })
+    );
+
+    // Verify DB update to published
+    expect(mockPrisma.etsyListing.update).toHaveBeenCalledWith({
+      where: { id: "listing-1" },
+      data: expect.objectContaining({
+        etsyListingId: "999",
+        status: "published",
+        publishedAt: expect.any(Date),
+      }),
+    });
+  });
+
+  it("marks listing as failed when Etsy shop fetch fails", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const pendingListing = { id: "listing-1", status: "pending" };
+    mockPrisma.etsyListing.create.mockResolvedValue(pendingListing as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn().mockResolvedValueOnce({ ok: false, json: async () => ({}) });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+
+    expect(mockPrisma.etsyListing.update).toHaveBeenCalledWith({
+      where: { id: "listing-1" },
+      data: { status: "failed" },
+    });
+  });
+
+  it("marks listing as failed when no Etsy shop exists", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const pendingListing = { id: "listing-1", status: "pending" };
+    mockPrisma.etsyListing.create.mockResolvedValue(pendingListing as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ results: [] }), // no shop
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toMatch(/no etsy shop/i);
+  });
+
+  it("marks listing as failed when Etsy listing creation fails", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+
+    const pendingListing = { id: "listing-1", status: "pending" };
+    mockPrisma.etsyListing.create.mockResolvedValue(pendingListing as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ results: [{ shop_id: 42 }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        json: async () => ({ error_description: "Invalid listing data" }),
+      });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Invalid listing data");
+  });
+
+  it("creates pending listing before calling Etsy API", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn().mockResolvedValueOnce({ ok: false, json: async () => ({}) });
+    vi.stubGlobal("fetch", mockFetch);
+
+    await POST(makeRequest("sb-1", { price: 15 }), makeParams("sb-1"));
+
+    expect(mockPrisma.etsyListing.create).toHaveBeenCalledWith({
+      data: {
+        sketchbookId: "sb-1",
+        status: "pending",
+        price: 15,
+      },
+    });
+  });
+
+  it("passes shippingProfileId and quantity to Etsy API", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+      description: null,
+      images: [],
+    } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: 100 }) });
+    vi.stubGlobal("fetch", mockFetch);
+
+    await POST(
+      makeRequest("sb-1", { price: 20, shippingProfileId: 99, quantity: 5 }),
+      makeParams("sb-1")
+    );
+
+    const listingCallBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(listingCallBody.shipping_profile_id).toBe(99);
+    expect(listingCallBody.quantity).toBe(5);
+  });
+});
