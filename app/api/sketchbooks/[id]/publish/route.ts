@@ -29,7 +29,39 @@ const PublishSchema = z.object({
   whenMade: z.enum(WHEN_MADE_VALUES, { error: `whenMade must be one of: ${WHEN_MADE_VALUES.join(", ")}` }),
 });
 
-// POST /api/sketchbooks/[id]/publish — create Etsy listing from sketchbook
+const ETSY_API = "https://openapi.etsy.com/v3/application";
+
+/**
+ * Attempt to delete an orphaned Etsy draft listing.
+ * Best-effort: logs on failure but does not throw.
+ */
+async function deleteEtsyDraft(
+  listingId: string,
+  accessToken: string,
+  log: ReturnType<typeof logger.child>
+): Promise<void> {
+  try {
+    const res = await fetch(`${ETSY_API}/listings/${listingId}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "x-api-key": process.env.ETSY_CLIENT_ID!,
+      },
+    });
+    if (res.ok) {
+      log.info("etsy.draft.deleted", { etsyListingId: listingId });
+    } else {
+      log.warn("etsy.draft.delete.failed", { etsyListingId: listingId, status: res.status });
+    }
+  } catch (err) {
+    log.warn("etsy.draft.delete.error", { etsyListingId: listingId }, err as Error);
+  }
+}
+
+// POST /api/sketchbooks/[id]/publish — publish sketchbook as Etsy listing (3-step flow):
+// 1. Create draft listing
+// 2. Upload images to the draft
+// 3. Activate the listing
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -110,30 +142,33 @@ export async function POST(
     },
   });
 
+  const etsyHeaders = {
+    Authorization: `Bearer ${etsyAccessToken}`,
+    "x-api-key": process.env.ETSY_CLIENT_ID!,
+    "Content-Type": "application/json",
+  };
+
+  // Track the Etsy listing ID so we can clean up orphaned drafts on failure
+  let etsyListingId: string | null = null;
+
   try {
-    // Create Etsy listing using stored shopId
+    // ── Step 1: Create draft listing ────────────────────────────────────────
     log.info("etsy.listing.create.request", {
       shopId: user.etsyShopId,
       quantity,
       taxonomyId,
       shippingProfileId,
-      // Note: price and tokens intentionally omitted from logs
     });
 
-    const listingRes = await fetch(
-      `https://openapi.etsy.com/v3/application/shops/${user.etsyShopId}/listings`,
+    const draftRes = await fetch(
+      `${ETSY_API}/shops/${user.etsyShopId}/listings`,
       {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${etsyAccessToken}`,
-          "x-api-key": process.env.ETSY_CLIENT_ID!,
-          "Content-Type": "application/json",
-        },
+        headers: etsyHeaders,
         body: JSON.stringify({
           quantity,
           title: sketchbook.title,
           description: sketchbook.description ?? sketchbook.title,
-          // Etsy v3 requires Money object: amount in cents, divisor 100, currency USD
           price: {
             amount: Math.round(price * 100),
             divisor: 100,
@@ -145,50 +180,116 @@ export async function POST(
           shipping_profile_id: shippingProfileId,
           is_supply: false,
           type: "fixed",
-          state: "active",
-          images: sketchbook.images,
+          state: "draft",
         }),
       }
     );
 
-    log.info("etsy.listing.create.response", { status: listingRes.status });
+    log.info("etsy.listing.create.response", { status: draftRes.status });
 
-    if (!listingRes.ok) {
-      const errBody = await listingRes.json();
-      // Log the full Etsy error server-side, but return a generic message to the client
-      // to avoid leaking internal API details (error codes, stack paths, etc.)
+    if (!draftRes.ok) {
+      const errBody = await draftRes.json();
       log.error("etsy.listing.create.error", {
-        status: listingRes.status,
+        status: draftRes.status,
         errorDescription: errBody.error_description,
         errorCode: errBody.error,
       });
-      recordMetric("publish.failure", 1, { userId: user.id, reason: "etsy_api_error" });
-      throw new Error("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
+      throw new Error("Failed to create Etsy draft listing. Please try again or check your Etsy shop settings.");
     }
 
-    const etsyData = await listingRes.json();
+    const draftData = await draftRes.json();
+    etsyListingId = String(draftData.listing_id);
 
+    // ── Step 2: Upload images to draft ──────────────────────────────────────
+    if (sketchbook.images.length > 0) {
+      log.info("etsy.images.upload.start", { etsyListingId, imageCount: sketchbook.images.length });
+
+      for (let i = 0; i < sketchbook.images.length; i++) {
+        const imageUrl = sketchbook.images[i];
+        const imgRes = await fetch(
+          `${ETSY_API}/shops/${user.etsyShopId}/listings/${etsyListingId}/images`,
+          {
+            method: "POST",
+            headers: etsyHeaders,
+            body: JSON.stringify({
+              image_url: imageUrl,
+              rank: i + 1,
+              overwrite: false,
+            }),
+          }
+        );
+
+        if (!imgRes.ok) {
+          const errBody = await imgRes.json();
+          log.error("etsy.image.upload.error", {
+            etsyListingId,
+            imageIndex: i,
+            status: imgRes.status,
+            errorDescription: errBody.error_description,
+          });
+          throw new Error("Failed to upload images to Etsy listing. The draft has been deleted.");
+        }
+      }
+
+      log.info("etsy.images.upload.complete", { etsyListingId, imageCount: sketchbook.images.length });
+    }
+
+    // ── Step 3: Activate listing ────────────────────────────────────────────
+    log.info("etsy.listing.activate.request", { etsyListingId });
+
+    const activateRes = await fetch(
+      `${ETSY_API}/listings/${etsyListingId}`,
+      {
+        method: "PATCH",
+        headers: etsyHeaders,
+        body: JSON.stringify({ state: "active" }),
+      }
+    );
+
+    log.info("etsy.listing.activate.response", { status: activateRes.status });
+
+    if (!activateRes.ok) {
+      const errBody = await activateRes.json();
+      log.error("etsy.listing.activate.error", {
+        etsyListingId,
+        status: activateRes.status,
+        errorDescription: errBody.error_description,
+      });
+      throw new Error("Failed to activate Etsy listing. The draft has been deleted.");
+    }
+
+    // ── Success ──────────────────────────────────────────────────────────────
     const updatedListing = await prisma.etsyListing.update({
       where: { id: listing.id },
       data: {
-        etsyListingId: String(etsyData.listing_id),
+        etsyListingId,
         status: "published",
         publishedAt: new Date(),
       },
     });
 
-    log.info("publish.success", { etsyListingId: String(etsyData.listing_id) });
+    log.info("publish.success", { etsyListingId });
     recordMetric("publish.success", 1, { userId: user.id });
 
     return NextResponse.json(updatedListing, { status: 201 });
   } catch (error) {
+    // Attempt to clean up orphaned draft if we got past step 1
+    if (etsyListingId) {
+      await deleteEtsyDraft(etsyListingId, etsyAccessToken, log);
+    }
+
     await prisma.etsyListing.update({
       where: { id: listing.id },
       data: { status: "failed" },
     });
 
-    // Capture unexpected errors (not Etsy API error responses)
-    if (!(error instanceof Error && error.message.startsWith("Failed to create"))) {
+    // Capture unexpected errors (not anticipated Etsy API failures)
+    const isEtsyFlowError = error instanceof Error && (
+      error.message.startsWith("Failed to create Etsy draft listing") ||
+      error.message.startsWith("Failed to upload images") ||
+      error.message.startsWith("Failed to activate Etsy listing")
+    );
+    if (!isEtsyFlowError) {
       captureException(error, { userId: user.id, sketchbookId: id, route: "POST /api/sketchbooks/[id]/publish" });
     }
 

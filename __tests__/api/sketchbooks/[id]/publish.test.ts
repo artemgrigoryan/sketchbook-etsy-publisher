@@ -65,6 +65,34 @@ const connectedUser = {
   etsyShopId: "shop-123",
 };
 
+// Shared sketchbook fixture with no images (simplest 2-step fetch flow: draft + activate)
+const sketchbookNoImages = {
+  id: "sb-1",
+  userId: "user-1",
+  title: "My Art",
+  description: null,
+  images: [],
+};
+
+/**
+ * Create a mock fetch that returns ok responses for the 3-step publish flow.
+ * Step 1: create draft → returns listing_id
+ * Step 2: upload each image → returns ok
+ * Step 3: activate → returns ok
+ */
+function makePublishFetchMock(listingId: number = 999, imageCount: number = 0) {
+  const mock = vi.fn();
+  // Step 1: create draft
+  mock.mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: listingId }) });
+  // Step 2: one response per image
+  for (let i = 0; i < imageCount; i++) {
+    mock.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+  }
+  // Step 3: activate
+  mock.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+  return mock;
+}
+
 beforeEach(() => {
   mockReset(mockPrisma);
   vi.clearAllMocks();
@@ -358,8 +386,9 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     expect(body.error).toMatch(/whenMade/i);
   });
 
-  // --- success and Etsy flow tests ---
-  it("successfully publishes listing to Etsy", async () => {
+  // --- 3-step publish flow tests ---
+
+  it("successfully publishes listing to Etsy via 3-step flow (draft → images → activate)", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
@@ -373,13 +402,11 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const pendingListing = { id: "listing-1", status: "pending" };
     mockPrisma.etsyListing.create.mockResolvedValue(pendingListing as any);
 
-    const publishedListing = { id: "listing-1", status: "published", etsyListingId: "etsy-999" };
+    const publishedListing = { id: "listing-1", status: "published", etsyListingId: "999" };
     mockPrisma.etsyListing.update.mockResolvedValue(publishedListing as any);
 
-    const mockFetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ listing_id: 999 }),
-    });
+    // 3 calls: create draft, upload 1 image, activate
+    const mockFetch = makePublishFetchMock(999, 1);
     vi.stubGlobal("fetch", mockFetch);
     process.env.ETSY_CLIENT_ID = "test-client-id";
 
@@ -388,9 +415,11 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const body = await res.json();
     expect(body.status).toBe("published");
 
-    // Verify listing create uses stored shopId (no separate shop fetch)
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(mockFetch).toHaveBeenCalledWith(
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+
+    // Step 1: verify draft creation call
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
       `https://openapi.etsy.com/v3/application/shops/${connectedUser.etsyShopId}/listings`,
       expect.objectContaining({
         method: "POST",
@@ -399,14 +428,31 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
         }),
       })
     );
+    const draftCallBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(draftCallBody.state).toBe("draft");
+    expect(draftCallBody.price).toEqual({ amount: 2599, divisor: 100, currency_code: "USD" });
+    expect(draftCallBody.taxonomy_id).toBe(validBody.taxonomyId);
+    expect(draftCallBody.who_made).toBe(validBody.whoMade);
+    expect(draftCallBody.when_made).toBe(validBody.whenMade);
 
-    // Verify Etsy Money object price format and user-provided metadata
-    const listingCallBody = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(listingCallBody.price).toEqual({ amount: 2599, divisor: 100, currency_code: "USD" });
-    expect(listingCallBody.taxonomy_id).toBe(validBody.taxonomyId);
-    expect(listingCallBody.who_made).toBe(validBody.whoMade);
-    expect(listingCallBody.when_made).toBe(validBody.whenMade);
-    expect(listingCallBody.state).toBe("active");
+    // Step 2: verify image upload call
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      `https://openapi.etsy.com/v3/application/shops/${connectedUser.etsyShopId}/listings/999/images`,
+      expect.objectContaining({ method: "POST" })
+    );
+    const imageCallBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(imageCallBody.image_url).toBe("img1.jpg");
+    expect(imageCallBody.rank).toBe(1);
+
+    // Step 3: verify activation call
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      3,
+      `https://openapi.etsy.com/v3/application/listings/999`,
+      expect.objectContaining({ method: "PATCH" })
+    );
+    const activateCallBody = JSON.parse(mockFetch.mock.calls[2][1].body);
+    expect(activateCallBody.state).toBe("active");
 
     // Verify DB update to published
     expect(mockPrisma.etsyListing.update).toHaveBeenCalledWith({
@@ -419,7 +465,57 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     });
   });
 
-  it("marks listing as failed when Etsy listing creation returns non-ok response", async () => {
+  it("successfully publishes listing with no images (2 fetch calls: draft + activate)", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
+
+    const mockFetch = makePublishFetchMock(100, 0); // 2 calls: draft + activate
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+    expect(res.status).toBe(201);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("successfully publishes listing with multiple images", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+      description: null,
+      images: ["img1.jpg", "img2.jpg", "img3.jpg"],
+    } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
+
+    // 5 calls: 1 draft + 3 images + 1 activate
+    const mockFetch = makePublishFetchMock(777, 3);
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+    expect(res.status).toBe(201);
+    expect(mockFetch).toHaveBeenCalledTimes(5);
+
+    // Verify each image upload was called with correct rank
+    const imgCall1 = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(imgCall1.image_url).toBe("img1.jpg");
+    expect(imgCall1.rank).toBe(1);
+
+    const imgCall2 = JSON.parse(mockFetch.mock.calls[2][1].body);
+    expect(imgCall2.image_url).toBe("img2.jpg");
+    expect(imgCall2.rank).toBe(2);
+
+    const imgCall3 = JSON.parse(mockFetch.mock.calls[3][1].body);
+    expect(imgCall3.image_url).toBe("img3.jpg");
+    expect(imgCall3.rank).toBe(3);
+  });
+
+  it("marks listing as failed when step 1 (draft creation) returns non-ok response", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
@@ -428,6 +524,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.etsyListing.create.mockResolvedValue(pendingListing as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
 
+    // Only step 1 called (fails), no draft to clean up (no etsyListingId yet)
     const mockFetch = vi.fn().mockResolvedValueOnce({ ok: false, json: async () => ({}) });
     vi.stubGlobal("fetch", mockFetch);
 
@@ -440,7 +537,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     });
   });
 
-  it("marks listing as failed when Etsy listing creation fails with error_description", async () => {
+  it("marks listing as failed when step 1 (draft creation) fails with error_description", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
@@ -458,7 +555,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
+    expect(body.error).toMatch(/failed to create etsy draft listing/i);
   });
 
   it("creates pending listing before calling Etsy API", async () => {
@@ -482,7 +579,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     });
   });
 
-  it("returns 502 with generic message when Etsy listing creation fails with no error_description", async () => {
+  it("returns 502 with draft listing error message when step 1 fails with no error_description", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
@@ -495,7 +592,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
+    expect(body.error).toMatch(/failed to create etsy draft listing/i);
   });
 
   it("returns 502 with 'Unknown error' when catch receives a non-Error value", async () => {
@@ -544,7 +641,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
+    expect(body.error).toMatch(/failed to create etsy draft listing/i);
   });
 
   it("returns 502 when Etsy returns 422 (unprocessable entity) during listing create", async () => {
@@ -564,7 +661,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
+    expect(body.error).toMatch(/failed to create etsy draft listing/i);
   });
 
   it("returns 502 when Etsy returns 500 (internal server error) during listing create", async () => {
@@ -584,10 +681,10 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
+    expect(body.error).toMatch(/failed to create etsy draft listing/i);
   });
 
-  it("passes shippingProfileId and quantity to Etsy API", async () => {
+  it("returns 502 and deletes orphaned draft when image upload fails", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
@@ -595,12 +692,75 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       userId: "user-1",
       title: "My Art",
       description: null,
-      images: [],
+      images: ["img1.jpg"],
     } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: 999 }) }) // step 1: draft ok
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ error_description: "Upload failed" }) }) // step 2: image fails
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) }); // step 2b: delete draft
+
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toMatch(/failed to upload images/i);
+
+    // Draft deletion should have been attempted
+    expect(mockFetch).toHaveBeenCalledWith(
+      `https://openapi.etsy.com/v3/application/listings/999`,
+      expect.objectContaining({ method: "DELETE" })
+    );
+
+    // DB listing marked as failed
+    expect(mockPrisma.etsyListing.update).toHaveBeenCalledWith({
+      where: { id: "listing-1" },
+      data: { status: "failed" },
+    });
+  });
+
+  it("returns 502 and deletes orphaned draft when activation fails", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: 888 }) }) // step 1: draft ok
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ error_description: "Cannot activate" }) }) // step 3: activate fails
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) }); // cleanup: delete draft
+
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toMatch(/failed to activate etsy listing/i);
+
+    // Draft deletion should have been attempted
+    expect(mockFetch).toHaveBeenCalledWith(
+      `https://openapi.etsy.com/v3/application/listings/888`,
+      expect.objectContaining({ method: "DELETE" })
+    );
+
+    expect(mockPrisma.etsyListing.update).toHaveBeenCalledWith({
+      where: { id: "listing-1" },
+      data: { status: "failed" },
+    });
+  });
+
+  it("passes shippingProfileId and quantity to Etsy API in draft creation", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
 
-    const mockFetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: 100 }) });
+    const mockFetch = makePublishFetchMock(100, 0); // 2 calls: draft + activate
     vi.stubGlobal("fetch", mockFetch);
 
     await POST(
@@ -616,17 +776,11 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
   it("sends price as Etsy Money object with amount in cents", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
-    mockPrisma.sketchbook.findFirst.mockResolvedValue({
-      id: "sb-1",
-      userId: "user-1",
-      title: "My Art",
-      description: null,
-      images: [],
-    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
 
-    const mockFetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: 100 }) });
+    const mockFetch = makePublishFetchMock(100, 0);
     vi.stubGlobal("fetch", mockFetch);
 
     await POST(
@@ -641,17 +795,11 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
   it("passes user-provided taxonomyId, whoMade, whenMade to Etsy API", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
-    mockPrisma.sketchbook.findFirst.mockResolvedValue({
-      id: "sb-1",
-      userId: "user-1",
-      title: "My Art",
-      description: null,
-      images: [],
-    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
 
-    const mockFetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ listing_id: 100 }) });
+    const mockFetch = makePublishFetchMock(100, 0);
     vi.stubGlobal("fetch", mockFetch);
 
     await POST(
@@ -663,5 +811,57 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     expect(listingCallBody.taxonomy_id).toBe(9999);
     expect(listingCallBody.who_made).toBe("collective");
     expect(listingCallBody.when_made).toBe("1990s");
+  });
+
+  it("draft creation uses state=draft (not state=active)", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
+
+    const mockFetch = makePublishFetchMock(100, 0);
+    vi.stubGlobal("fetch", mockFetch);
+
+    await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+
+    const draftCallBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(draftCallBody.state).toBe("draft");
+  });
+
+  it("activation call uses state=active via PATCH", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
+
+    const mockFetch = makePublishFetchMock(100, 0);
+    vi.stubGlobal("fetch", mockFetch);
+
+    await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+
+    // Activation is the last call
+    const activateCall = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+    expect(activateCall[0]).toBe("https://openapi.etsy.com/v3/application/listings/100");
+    expect(activateCall[1].method).toBe("PATCH");
+    const activateBody = JSON.parse(activateCall[1].body);
+    expect(activateBody.state).toBe("active");
+  });
+
+  it("uses stored shopId from user record (not separate shop fetch)", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ ...sketchbookNoImages } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "published" } as any);
+
+    const mockFetch = makePublishFetchMock(100, 0);
+    vi.stubGlobal("fetch", mockFetch);
+
+    await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+
+    // First call must use the stored shopId
+    expect(mockFetch.mock.calls[0][0]).toContain(`/shops/${connectedUser.etsyShopId}/listings`);
   });
 });
