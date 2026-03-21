@@ -10,7 +10,10 @@ const PublishSchema = z.object({
   shippingProfileId: z.number({ error: "shippingProfileId (positive integer) is required" })
     .int("shippingProfileId must be an integer")
     .positive("shippingProfileId must be greater than 0"),
-  quantity: z.number().int("quantity must be an integer").positive("quantity must be greater than 0").default(1),
+  quantity: z.number({ error: "quantity (positive integer) is required" })
+    .int("quantity must be an integer")
+    .min(1, "quantity must be at least 1")
+    .max(999, "quantity cannot exceed 999"),
   taxonomyId: z.number().int().positive().optional(),
 });
 
@@ -32,6 +35,14 @@ export async function POST(
 
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+
+  // Use stored shopId — fetched during OAuth sign-in
+  if (!user.etsyShopId) {
+    return NextResponse.json(
+      { error: "You must have an active Etsy shop to publish listings" },
+      { status: 403 }
+    );
   }
 
   let etsyAccessToken: string;
@@ -82,31 +93,9 @@ export async function POST(
   });
 
   try {
-    // Get shop ID first
-    const shopRes = await fetch(
-      "https://openapi.etsy.com/v3/application/users/me/shops",
-      {
-        headers: {
-          Authorization: `Bearer ${etsyAccessToken}`,
-          "x-api-key": process.env.ETSY_CLIENT_ID!,
-        },
-      }
-    );
-
-    if (!shopRes.ok) {
-      throw new Error("Failed to fetch Etsy shop");
-    }
-
-    const shopData = await shopRes.json();
-    const shopId = shopData.results?.[0]?.shop_id;
-
-    if (!shopId) {
-      throw new Error("No Etsy shop found for this account");
-    }
-
-    // Create Etsy listing
+    // Create Etsy listing using stored shopId
     const listingRes = await fetch(
-      `https://openapi.etsy.com/v3/application/shops/${shopId}/listings`,
+      `https://openapi.etsy.com/v3/application/shops/${user.etsyShopId}/listings`,
       {
         method: "POST",
         headers: {
@@ -118,7 +107,12 @@ export async function POST(
           quantity,
           title: sketchbook.title,
           description: sketchbook.description ?? sketchbook.title,
-          price,
+          // Etsy v3 requires Money object: amount in cents, divisor 100, currency USD
+          price: {
+            amount: Math.round(price * 100),
+            divisor: 100,
+            currency_code: "USD",
+          },
           who_made: "i_did",
           when_made: "made_to_order",
           taxonomy_id: taxonomyId ?? 2078, // Art & Collectibles > Prints (default)

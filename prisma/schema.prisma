@@ -13,6 +13,7 @@ model User {
   etsyAccessToken  String?
   etsyRefreshToken String?
   etsyTokenExpiry  DateTime?
+  etsyShopId       String?
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
   sketchbooks      Sketchbook[]

@@ -53,6 +53,29 @@ export const authConfig: NextAuthConfig = {
     async signIn({ user, account }) {
       if (!user.email) return false;
 
+      // Fetch Etsy shop ID during sign-in so the publish route can use it without extra API calls
+      let etsyShopId: string | null = null;
+      if (account?.access_token) {
+        try {
+          const shopRes = await fetch(
+            "https://openapi.etsy.com/v3/application/users/me/shops",
+            {
+              headers: {
+                Authorization: `Bearer ${account.access_token}`,
+                "x-api-key": process.env.ETSY_CLIENT_ID!,
+              },
+            }
+          );
+          if (shopRes.ok) {
+            const shopData = await shopRes.json();
+            const shopId = shopData.results?.[0]?.shop_id;
+            if (shopId) etsyShopId = String(shopId);
+          }
+        } catch {
+          // Non-fatal: user can still sign in, publish will show a clear error
+        }
+      }
+
       await prisma.user.upsert({
         where: { email: user.email },
         update: {
@@ -62,6 +85,7 @@ export const authConfig: NextAuthConfig = {
           etsyTokenExpiry: account?.expires_at
             ? new Date(account.expires_at * 1000)
             : null,
+          etsyShopId,
         },
         create: {
           email: user.email,
@@ -71,6 +95,7 @@ export const authConfig: NextAuthConfig = {
           etsyTokenExpiry: account?.expires_at
             ? new Date(account.expires_at * 1000)
             : null,
+          etsyShopId,
         },
       });
 
