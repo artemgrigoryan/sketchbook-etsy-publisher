@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mockDeep, mockReset } from "vitest-mock-extended";
 import type { PrismaClient } from "@prisma/client";
 
+// Must be set before module import — lib/auth.ts throws at load time if missing
+vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-secret-value-for-vitest-tests-32ch";
+});
+
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
 }));
@@ -140,9 +145,10 @@ describe("authConfig", () => {
   describe("callbacks.jwt", () => {
     const jwt = authConfig.callbacks!.jwt!;
 
-    it("stores access and refresh tokens in JWT when account present", async () => {
+    it("passes through token unchanged when account present (tokens stored in DB, not JWT)", async () => {
+      const token = { sub: "user-id" };
       const result = await jwt({
-        token: {},
+        token,
         account: { access_token: "acc-tok", refresh_token: "ref-tok", provider: "etsy", type: "oauth", providerAccountId: "1" },
         user: {} as any,
         profile: undefined,
@@ -151,12 +157,14 @@ describe("authConfig", () => {
         session: undefined,
       });
 
-      expect(result.accessToken).toBe("acc-tok");
-      expect(result.refreshToken).toBe("ref-tok");
+      // DAR-45: tokens are stored encrypted in DB, not duplicated in JWT
+      expect(result).toEqual(token);
+      expect((result as any).accessToken).toBeUndefined();
+      expect((result as any).refreshToken).toBeUndefined();
     });
 
     it("passes through existing token when no account", async () => {
-      const token = { sub: "user-id", accessToken: "existing" };
+      const token = { sub: "user-id", someField: "value" };
       const result = await jwt({
         token,
         account: null,

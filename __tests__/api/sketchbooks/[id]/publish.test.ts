@@ -458,7 +458,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Invalid listing data");
+    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
   });
 
   it("creates pending listing before calling Etsy API", async () => {
@@ -495,7 +495,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing");
+    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
   });
 
   it("returns 502 with 'Unknown error' when catch receives a non-Error value", async () => {
@@ -544,7 +544,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Insufficient permissions");
+    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
   });
 
   it("returns 502 when Etsy returns 422 (unprocessable entity) during listing create", async () => {
@@ -564,7 +564,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Missing required field: taxonomy_id");
+    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
   });
 
   it("returns 502 when Etsy returns 500 (internal server error) during listing create", async () => {
@@ -584,7 +584,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to create Etsy listing");
+    expect(body.error).toBe("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
   });
 
   it("passes shippingProfileId and quantity to Etsy API", async () => {

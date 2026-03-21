@@ -140,14 +140,14 @@ describe("POST /api/sketchbooks", () => {
       userId,
       title: "My Art",
       description: "A collection",
-      images: ["img1.png"],
+      images: ["https://example.com/img1.png"],
     };
     mockPrisma.sketchbook.create.mockResolvedValue(created as any);
 
     const res = await POST(makeRequest({
       title: "My Art",
       description: "A collection",
-      images: ["img1.png"],
+      images: ["https://example.com/img1.png"],
     }));
     expect(res.status).toBe(201);
     expect(mockPrisma.sketchbook.create).toHaveBeenCalledWith({
@@ -155,7 +155,7 @@ describe("POST /api/sketchbooks", () => {
         userId,
         title: "My Art",
         description: "A collection",
-        images: ["img1.png"],
+        images: ["https://example.com/img1.png"],
       },
     });
   });
