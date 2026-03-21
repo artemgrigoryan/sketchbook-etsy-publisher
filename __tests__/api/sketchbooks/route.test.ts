@@ -160,16 +160,44 @@ describe("POST /api/sketchbooks", () => {
     });
   });
 
-  it("treats non-array images as empty array", async () => {
-    const userId = "user-123";
+  it("returns 400 when images is not an array", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
-    mockPrisma.user.findUnique.mockResolvedValue({ id: userId } as any);
-    mockPrisma.sketchbook.create.mockResolvedValue({ id: "sb-1" } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-123" } as any);
 
-    await POST(makeRequest({ title: "Art", images: "not-array" }));
+    const res = await POST(makeRequest({ title: "Art", images: "not-array" }));
+    expect(res.status).toBe(400);
+  });
 
-    expect(mockPrisma.sketchbook.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ images: [] }),
+  it("returns 400 when title exceeds 140 characters", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-123" } as any);
+
+    const res = await POST(makeRequest({ title: "a".repeat(141) }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/140/);
+  });
+
+  it("returns 400 when description exceeds 16000 characters", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-123" } as any);
+
+    const res = await POST(makeRequest({ title: "Art", description: "x".repeat(16001) }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/16000/);
+  });
+
+  it("returns 400 when body is not valid JSON", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-123" } as any);
+
+    const request = new NextRequest("http://localhost/api/sketchbooks", {
+      method: "POST",
+      body: "not-json",
+      headers: { "Content-Type": "application/json" },
     });
+    const res = await POST(request);
+    expect(res.status).toBe(400);
   });
 });

@@ -1,7 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenExpiredError } from "@/lib/etsy-client";
+
+const PublishSchema = z.object({
+  price: z.number({ error: "price (positive number) is required" })
+    .positive("price must be greater than 0"),
+  shippingProfileId: z.number({ error: "shippingProfileId (positive integer) is required" })
+    .int("shippingProfileId must be an integer")
+    .positive("shippingProfileId must be greater than 0"),
+  quantity: z.number().int("quantity must be an integer").positive("quantity must be greater than 0").default(1),
+  taxonomyId: z.number().int().positive().optional(),
+});
 
 // POST /api/sketchbooks/[id]/publish — create Etsy listing from sketchbook
 export async function POST(
@@ -44,27 +55,22 @@ export async function POST(
     return NextResponse.json({ error: "Sketchbook not found" }, { status: 404 });
   }
 
-  const body = await request.json();
-  const { price, shippingProfileId, quantity = 1 } = body;
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
-  if (!price || typeof price !== "number" || price <= 0) {
+  const result = PublishSchema.safeParse(rawBody);
+  if (!result.success) {
     return NextResponse.json(
-      { error: "price (positive number) is required" },
+      { error: result.error.issues[0].message, fields: result.error.flatten().fieldErrors },
       { status: 400 }
     );
   }
 
-  if (
-    !shippingProfileId ||
-    typeof shippingProfileId !== "number" ||
-    !Number.isInteger(shippingProfileId) ||
-    shippingProfileId <= 0
-  ) {
-    return NextResponse.json(
-      { error: "shippingProfileId (positive integer) is required" },
-      { status: 400 }
-    );
-  }
+  const { price, shippingProfileId, quantity, taxonomyId } = result.data;
 
   // Create EtsyListing record to track the attempt
   const listing = await prisma.etsyListing.create({
@@ -115,7 +121,7 @@ export async function POST(
           price,
           who_made: "i_did",
           when_made: "made_to_order",
-          taxonomy_id: 2078, // Art & Collectibles > Prints
+          taxonomy_id: taxonomyId ?? 2078, // Art & Collectibles > Prints (default)
           shipping_profile_id: shippingProfileId,
           is_supply: false,
           type: "fixed",
