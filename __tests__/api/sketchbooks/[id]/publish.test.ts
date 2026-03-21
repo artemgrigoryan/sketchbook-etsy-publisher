@@ -19,11 +19,14 @@ vi.mock("@/lib/etsy-client", () => ({
   EtsyTokenExpiredError: class EtsyTokenExpiredError extends Error {
     constructor(message: string) { super(message); this.name = "EtsyTokenExpiredError"; }
   },
+  EtsyTokenRevokedError: class EtsyTokenRevokedError extends Error {
+    constructor(message: string) { super(message); this.name = "EtsyTokenRevokedError"; }
+  },
 }));
 
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getValidEtsyToken, EtsyNotConnectedError } from "@/lib/etsy-client";
+import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenRevokedError } from "@/lib/etsy-client";
 import { POST } from "@/app/api/sketchbooks/[id]/publish/route";
 
 const mockGetValidEtsyToken = vi.mocked(getValidEtsyToken);
@@ -157,6 +160,20 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     expect(res.status).toBe(403);
     const body = await res.json();
     expect(body.error).toMatch(/etsy/i);
+  });
+
+  it("returns 403 with ETSY_TOKEN_REVOKED code when token has been revoked", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue(connectedUser as any);
+    mockGetValidEtsyToken.mockRejectedValueOnce(
+      new EtsyTokenRevokedError("Your Etsy connection has been revoked.")
+    );
+
+    const res = await POST(makeRequest("sb-1", validBody), makeParams("sb-1"));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.code).toBe("ETSY_TOKEN_REVOKED");
+    expect(body.error).toMatch(/revoked/i);
   });
 
   it("returns 404 when sketchbook not found or not owned by user", async () => {

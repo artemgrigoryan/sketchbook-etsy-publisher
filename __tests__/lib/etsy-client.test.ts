@@ -13,6 +13,7 @@ import {
   getValidEtsyToken,
   EtsyNotConnectedError,
   EtsyTokenExpiredError,
+  EtsyTokenRevokedError,
 } from "@/lib/etsy-client";
 
 const mockPrisma = prisma as unknown as ReturnType<typeof mockDeep<PrismaClient>>;
@@ -92,14 +93,14 @@ describe("refreshEtsyToken", () => {
     expect(updateCall.etsyRefreshToken).not.toBe("new-refresh-token");
   });
 
-  it("throws EtsyTokenExpiredError when Etsy returns non-ok response", async () => {
+  it("throws EtsyTokenRevokedError when Etsy returns non-ok response (revoked/expired refresh token)", async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: false,
       json: async () => ({ error: "invalid_grant" }),
     });
     vi.stubGlobal("fetch", mockFetch);
 
-    await expect(refreshEtsyToken("user-1", "expired-refresh")).rejects.toThrow(EtsyTokenExpiredError);
+    await expect(refreshEtsyToken("user-1", "expired-refresh")).rejects.toThrow(EtsyTokenRevokedError);
   });
 });
 
@@ -233,7 +234,7 @@ describe("getValidEtsyToken", () => {
     await expect(getValidEtsyToken(user)).rejects.toThrow(EtsyNotConnectedError);
   });
 
-  it("propagates EtsyTokenExpiredError when refresh fails", async () => {
+  it("propagates EtsyTokenRevokedError when refresh fails (revoked/expired refresh token)", async () => {
     const expiry = new Date(Date.now() - 1000); // expired
     const user = makeUser({ etsyTokenExpiry: expiry });
 
@@ -249,6 +250,6 @@ describe("getValidEtsyToken", () => {
     });
     vi.stubGlobal("fetch", mockFetch);
 
-    await expect(getValidEtsyToken(user)).rejects.toThrow(EtsyTokenExpiredError);
+    await expect(getValidEtsyToken(user)).rejects.toThrow(EtsyTokenRevokedError);
   });
 });

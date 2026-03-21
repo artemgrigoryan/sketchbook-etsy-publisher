@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenExpiredError } from "@/lib/etsy-client";
+import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenExpiredError, EtsyTokenRevokedError } from "@/lib/etsy-client";
 import { logger } from "@/lib/logger";
 import { captureException, recordMetric } from "@/lib/monitoring";
 import { PublishSchema } from "@/lib/schemas/publish";
@@ -74,6 +74,13 @@ export async function POST(
   } catch (err) {
     if (err instanceof EtsyNotConnectedError) {
       return NextResponse.json({ error: err.message }, { status: 403 });
+    }
+    if (err instanceof EtsyTokenRevokedError) {
+      log.warn("etsy.token.revoked", {}, err);
+      return NextResponse.json(
+        { error: err.message, code: "ETSY_TOKEN_REVOKED" },
+        { status: 403 }
+      );
     }
     if (err instanceof EtsyTokenExpiredError) {
       log.warn("etsy.token.expired", {}, err);

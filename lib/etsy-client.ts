@@ -35,7 +35,11 @@ export async function refreshEtsyToken(userId: string, refreshToken: string): Pr
 
   if (!res.ok) {
     log.error("etsy.token.refresh.failed", { status: res.status });
-    throw new EtsyTokenExpiredError("Etsy refresh token is invalid or expired. Please re-authenticate with Etsy.");
+    // A 400 with error=invalid_grant means the refresh token was revoked or permanently expired.
+    // A 401 can also indicate revocation. In both cases the user must reconnect via OAuth.
+    throw new EtsyTokenRevokedError(
+      "Your Etsy connection has been revoked or expired. Please reconnect your Etsy account."
+    );
   }
 
   log.info("etsy.token.refresh.success");
@@ -123,5 +127,19 @@ export class EtsyTokenExpiredError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "EtsyTokenExpiredError";
+  }
+}
+
+/**
+ * Thrown when an Etsy access token has been explicitly revoked (e.g. user
+ * removed the app via Etsy account settings). Unlike EtsyTokenExpiredError,
+ * this cannot be resolved by refreshing — the user must reconnect via OAuth.
+ *
+ * The frontend should use this error to show a "Reconnect Etsy" prompt.
+ */
+export class EtsyTokenRevokedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EtsyTokenRevokedError";
   }
 }
