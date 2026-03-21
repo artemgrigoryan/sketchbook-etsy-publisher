@@ -59,6 +59,17 @@ export async function refreshEtsyToken(userId: string, refreshToken: string): Pr
  * Return a valid Etsy access token for the given user, refreshing if needed.
  * Throws EtsyTokenExpiredError if the refresh token is also expired.
  * Throws EtsyNotConnectedError if no token is present at all.
+ *
+ * Race-condition safety: Etsy refresh tokens are single-use. If two concurrent
+ * requests both see an expired token (e.g. two tabs open at expiry time), the
+ * second refresh call will fail because the first already consumed the refresh
+ * token. To prevent this, we re-read the token from DB immediately before
+ * calling the Etsy refresh API. If a concurrent request already refreshed the
+ * token, we return its result instead of calling Etsy again.
+ *
+ * There is still a small window between the re-read and the Etsy call — for
+ * truly atomic mutual exclusion use a distributed lock. This approach eliminates
+ * the common case where both requests operate on a stale cached User object.
  */
 export async function getValidEtsyToken(user: User): Promise<string> {
   if (!user.etsyAccessToken || !user.etsyRefreshToken) {
@@ -73,7 +84,32 @@ export async function getValidEtsyToken(user: User): Promise<string> {
     return decrypt(user.etsyAccessToken);
   }
 
-  return refreshEtsyToken(user.id, decrypt(user.etsyRefreshToken));
+  // Re-read the token from DB before refreshing. A concurrent request may have
+  // already refreshed it — Etsy refresh tokens are single-use and the second
+  // refresh call would return 401 and corrupt the stored token state.
+  const freshUser = await prisma.user.findUniqueOrThrow({
+    where: { id: user.id },
+    select: {
+      etsyAccessToken: true,
+      etsyRefreshToken: true,
+      etsyTokenExpiry: true,
+    },
+  });
+
+  const stillNeedsRefresh =
+    !freshUser.etsyTokenExpiry ||
+    freshUser.etsyTokenExpiry.getTime() - Date.now() < REFRESH_BUFFER_MS;
+
+  if (!stillNeedsRefresh) {
+    // A concurrent request already refreshed the token — use the new one.
+    return decrypt(freshUser.etsyAccessToken!);
+  }
+
+  if (!freshUser.etsyRefreshToken) {
+    throw new EtsyNotConnectedError("Etsy account not connected. Please sign in with Etsy.");
+  }
+
+  return refreshEtsyToken(user.id, decrypt(freshUser.etsyRefreshToken));
 }
 
 export class EtsyNotConnectedError extends Error {

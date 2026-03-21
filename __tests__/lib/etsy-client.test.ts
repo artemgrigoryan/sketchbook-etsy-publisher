@@ -116,9 +116,8 @@ describe("getValidEtsyToken", () => {
   });
 
   it("refreshes token when expiry is within 5 minutes", async () => {
-    const user = makeUser({
-      etsyTokenExpiry: new Date(Date.now() + 4 * 60 * 1000), // 4 min from now
-    });
+    const expiry = new Date(Date.now() + 4 * 60 * 1000); // 4 min from now
+    const user = makeUser({ etsyTokenExpiry: expiry });
 
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -130,6 +129,12 @@ describe("getValidEtsyToken", () => {
       }),
     });
     vi.stubGlobal("fetch", mockFetch);
+    // Re-read from DB still shows stale expiry → proceed with refresh
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({
+      etsyAccessToken: user.etsyAccessToken,
+      etsyRefreshToken: user.etsyRefreshToken,
+      etsyTokenExpiry: expiry,
+    } as User);
     mockPrisma.user.update.mockResolvedValue({} as User);
 
     const token = await getValidEtsyToken(user);
@@ -139,9 +144,8 @@ describe("getValidEtsyToken", () => {
   });
 
   it("refreshes token when expiry is in the past", async () => {
-    const user = makeUser({
-      etsyTokenExpiry: new Date(Date.now() - 1000), // expired 1 second ago
-    });
+    const expiry = new Date(Date.now() - 1000); // expired 1 second ago
+    const user = makeUser({ etsyTokenExpiry: expiry });
 
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -153,6 +157,11 @@ describe("getValidEtsyToken", () => {
       }),
     });
     vi.stubGlobal("fetch", mockFetch);
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({
+      etsyAccessToken: user.etsyAccessToken,
+      etsyRefreshToken: user.etsyRefreshToken,
+      etsyTokenExpiry: expiry,
+    } as User);
     mockPrisma.user.update.mockResolvedValue({} as User);
 
     const token = await getValidEtsyToken(user);
@@ -173,11 +182,43 @@ describe("getValidEtsyToken", () => {
       }),
     });
     vi.stubGlobal("fetch", mockFetch);
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({
+      etsyAccessToken: user.etsyAccessToken,
+      etsyRefreshToken: user.etsyRefreshToken,
+      etsyTokenExpiry: null,
+    } as User);
     mockPrisma.user.update.mockResolvedValue({} as User);
 
     const token = await getValidEtsyToken(user);
 
     expect(token).toBe("refreshed-token");
+  });
+
+  it("uses already-refreshed token when concurrent request beat us to the refresh", async () => {
+    // Both requests see an expired token in the passed-in User object.
+    // But by the time we re-read from DB, the token has been refreshed.
+    const staleExpiry = new Date(Date.now() - 1000); // expired 1s ago (what we saw originally)
+    const freshExpiry = new Date(Date.now() + 3600 * 1000); // 1h from now (concurrent refresh updated it)
+
+    const user = makeUser({ etsyTokenExpiry: staleExpiry });
+    const newAccessToken = encrypt("concurrent-refreshed-token");
+
+    // DB re-read returns the already-refreshed token
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({
+      etsyAccessToken: newAccessToken,
+      etsyRefreshToken: encrypt("new-refresh-token"),
+      etsyTokenExpiry: freshExpiry,
+    } as User);
+
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+
+    const token = await getValidEtsyToken(user);
+
+    // Must return the already-refreshed token without calling Etsy API
+    expect(token).toBe("concurrent-refreshed-token");
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
 
   it("throws EtsyNotConnectedError when no access token", async () => {
@@ -193,9 +234,14 @@ describe("getValidEtsyToken", () => {
   });
 
   it("propagates EtsyTokenExpiredError when refresh fails", async () => {
-    const user = makeUser({
-      etsyTokenExpiry: new Date(Date.now() - 1000), // expired
-    });
+    const expiry = new Date(Date.now() - 1000); // expired
+    const user = makeUser({ etsyTokenExpiry: expiry });
+
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({
+      etsyAccessToken: user.etsyAccessToken,
+      etsyRefreshToken: user.etsyRefreshToken,
+      etsyTokenExpiry: expiry,
+    } as User);
 
     const mockFetch = vi.fn().mockResolvedValue({
       ok: false,
