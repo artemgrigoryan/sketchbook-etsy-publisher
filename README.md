@@ -123,4 +123,27 @@ EtsyListing
 
 ## Deployment
 
-Set the same environment variables on your hosting platform (Vercel, Railway, etc.) and update `NEXTAUTH_URL` to your production domain.
+### Prerequisites
+- GitHub repo connected to Vercel
+- PostgreSQL database (Neon, Supabase, or Vercel Postgres)
+- Etsy developer API credentials
+
+### Environment Variables
+Copy `.env.example` and fill in values. For production, set these in the Vercel dashboard.
+
+| Variable | Description |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `NEXTAUTH_SECRET` | Generate with `openssl rand -base64 32` — unique per environment |
+| `NEXTAUTH_URL` | Production URL (production only), e.g. `https://sketchbook.example.com` |
+| `ETSY_CLIENT_ID` | From Etsy developer dashboard |
+| `ETSY_CLIENT_SECRET` | From Etsy developer dashboard |
+
+### Database Migrations
+- Local: `npm run db:migrate`
+- Production: runs automatically during Vercel build (`prisma migrate deploy`)
+
+### CI/CD
+- PRs trigger: typecheck + tests + build (GitHub Actions)
+- PRs get: Vercel preview deployment URL
+- Merge to main: automatic production deploy via Vercel
