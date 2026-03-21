@@ -30,6 +30,9 @@ model Sketchbook {
   user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   listings    EtsyListing[]
   images      SketchbookImage[]
+
+  @@index([userId])
+  @@index([userId, createdAt])
 }
 
 model SketchbookImage {
@@ -41,6 +44,8 @@ model SketchbookImage {
   mimeType     String
   createdAt    DateTime   @default(now())
   sketchbook   Sketchbook @relation(fields: [sketchbookId], references: [id], onDelete: Cascade)
+
+  @@index([sketchbookId])
 }
 
 model EtsyListing {
@@ -53,4 +58,6 @@ model EtsyListing {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
   sketchbook     Sketchbook  @relation(fields: [sketchbookId], references: [id], onDelete: Cascade)
+
+  @@index([sketchbookId])
 }
