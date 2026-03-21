@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenExpiredError } from "@/lib/etsy-client";
 
 // POST /api/sketchbooks/[id]/publish — create Etsy listing from sketchbook
 export async function POST(
@@ -22,11 +23,17 @@ export async function POST(
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  if (!user.etsyAccessToken) {
-    return NextResponse.json(
-      { error: "Etsy account not connected. Please sign in with Etsy." },
-      { status: 403 }
-    );
+  let etsyAccessToken: string;
+  try {
+    etsyAccessToken = await getValidEtsyToken(user);
+  } catch (err) {
+    if (err instanceof EtsyNotConnectedError) {
+      return NextResponse.json({ error: err.message }, { status: 403 });
+    }
+    if (err instanceof EtsyTokenExpiredError) {
+      return NextResponse.json({ error: err.message }, { status: 401 });
+    }
+    throw err;
   }
 
   const sketchbook = await prisma.sketchbook.findFirst({
@@ -74,7 +81,7 @@ export async function POST(
       "https://openapi.etsy.com/v3/application/users/me/shops",
       {
         headers: {
-          Authorization: `Bearer ${user.etsyAccessToken}`,
+          Authorization: `Bearer ${etsyAccessToken}`,
           "x-api-key": process.env.ETSY_CLIENT_ID!,
         },
       }
@@ -97,7 +104,7 @@ export async function POST(
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${user.etsyAccessToken}`,
+          Authorization: `Bearer ${etsyAccessToken}`,
           "x-api-key": process.env.ETSY_CLIENT_ID!,
           "Content-Type": "application/json",
         },

@@ -11,9 +11,22 @@ vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
 }));
 
+vi.mock("@/lib/etsy-client", () => ({
+  getValidEtsyToken: vi.fn(),
+  EtsyNotConnectedError: class EtsyNotConnectedError extends Error {
+    constructor(message: string) { super(message); this.name = "EtsyNotConnectedError"; }
+  },
+  EtsyTokenExpiredError: class EtsyTokenExpiredError extends Error {
+    constructor(message: string) { super(message); this.name = "EtsyTokenExpiredError"; }
+  },
+}));
+
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getValidEtsyToken, EtsyNotConnectedError } from "@/lib/etsy-client";
 import { POST } from "@/app/api/sketchbooks/[id]/publish/route";
+
+const mockGetValidEtsyToken = vi.mocked(getValidEtsyToken);
 
 const mockAuth = vi.mocked(auth);
 const mockPrisma = prisma as unknown as ReturnType<typeof mockDeep<PrismaClient>>;
@@ -37,6 +50,13 @@ beforeEach(() => {
   mockReset(mockPrisma);
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  // Default: return access token from user object; throw if not present
+  mockGetValidEtsyToken.mockImplementation(async (user: any) => {
+    if (!user?.etsyAccessToken || !user?.etsyRefreshToken) {
+      throw new EtsyNotConnectedError("Etsy account not connected. Please sign in with Etsy.");
+    }
+    return user.etsyAccessToken as string;
+  });
 });
 
 describe("POST /api/sketchbooks/[id]/publish", () => {
@@ -86,6 +106,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
       id: "user-1",
       email: "test@example.com",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue(null);
 
@@ -100,6 +121,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -118,6 +140,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -134,6 +157,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -150,6 +174,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -166,6 +191,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -184,6 +210,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -202,6 +229,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -220,6 +248,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -238,6 +267,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -311,6 +341,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -339,6 +370,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -367,6 +399,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -400,6 +433,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -428,6 +462,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -453,6 +488,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
@@ -473,7 +509,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
 
   it("returns 502 when Etsy returns 401 (unauthorized token) during shop fetch", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
-    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc", etsyRefreshToken: "refresh-abc" } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
@@ -487,7 +523,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
 
   it("returns 502 when Etsy returns 403 (forbidden/wrong scopes) during listing create", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
-    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc", etsyRefreshToken: "refresh-abc" } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
@@ -505,7 +541,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
 
   it("returns 502 when Etsy returns 422 (unprocessable entity) during listing create", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
-    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc", etsyRefreshToken: "refresh-abc" } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
@@ -523,7 +559,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
 
   it("returns 502 when Etsy returns 429 (rate limit) during listing create", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
-    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc", etsyRefreshToken: "refresh-abc" } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
@@ -541,7 +577,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
 
   it("returns 502 when Etsy returns 500 (internal server error) during listing create", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
-    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc", etsyRefreshToken: "refresh-abc" } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
     mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
     mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
@@ -562,6 +598,7 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "user-1",
       etsyAccessToken: "token-abc",
+      etsyRefreshToken: "refresh-abc",
     } as any);
     mockPrisma.sketchbook.findFirst.mockResolvedValue({
       id: "sb-1",
