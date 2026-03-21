@@ -4,6 +4,14 @@ import type { JWT } from "next-auth/jwt";
 import { prisma } from "./prisma";
 import { encrypt } from "./encrypt";
 
+// Fail fast at startup if NEXTAUTH_SECRET is missing or is the insecure placeholder.
+// A weak secret allows session JWT forgery — do not allow the app to start without a real value.
+if (!process.env.NEXTAUTH_SECRET || process.env.NEXTAUTH_SECRET === "change-me-in-production") {
+  throw new Error(
+    "NEXTAUTH_SECRET must be set to a strong random value. Generate one with: openssl rand -base64 32"
+  );
+}
+
 interface EtsyProfile {
   user_id: number;
   login_name: string;
@@ -106,11 +114,9 @@ export const authConfig: NextAuthConfig = {
 
       return true;
     },
-    async jwt({ token, account, profile }) {
-      if (account) {
-        token.accessToken = account.access_token;
-        token.refreshToken = account.refresh_token;
-      }
+    async jwt({ token }) {
+      // OAuth tokens are stored encrypted in the database (see signIn callback above).
+      // Do not duplicate them in the JWT — the session callback fetches what it needs from the DB.
       return token;
     },
     async session({ session, token }: { session: Session; token: JWT }) {

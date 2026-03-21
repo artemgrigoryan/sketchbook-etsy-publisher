@@ -155,13 +155,15 @@ export async function POST(
 
     if (!listingRes.ok) {
       const errBody = await listingRes.json();
+      // Log the full Etsy error server-side, but return a generic message to the client
+      // to avoid leaking internal API details (error codes, stack paths, etc.)
       log.error("etsy.listing.create.error", {
         status: listingRes.status,
         errorDescription: errBody.error_description,
         errorCode: errBody.error,
       });
       recordMetric("publish.failure", 1, { userId: user.id, reason: "etsy_api_error" });
-      throw new Error(errBody.error_description ?? "Failed to create Etsy listing");
+      throw new Error("Failed to create Etsy listing. Please try again or check your Etsy shop settings.");
     }
 
     const etsyData = await listingRes.json();

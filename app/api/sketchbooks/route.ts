@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma";
 const CreateSketchbookSchema = z.object({
   title: z.string({ error: "title is required" }).min(1, "title is required").max(140, "title must be 140 characters or fewer"),
   description: z.string().max(16000, "description must be 16000 characters or fewer").optional(),
-  images: z.array(z.string()).optional(),
+  images: z.array(z.string().url("each image must be a valid URL").max(2048, "image URL must be 2048 characters or fewer")).optional(),
 });
 
 async function getAuthenticatedUserId(): Promise<string | null> {
