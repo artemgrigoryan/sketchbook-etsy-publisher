@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
 import { useProgressMessages } from "@/app/components/useProgressMessages";
+import { CropHelper, useCropHelperDismissed } from "@/app/components/CropHelper";
 
 const UPLOAD_PHRASES = [
   "Uploading your artwork…",
@@ -33,6 +34,8 @@ export default function UploadClient() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState("");
   const uploadMessage = useProgressMessages(UPLOAD_PHRASES, submitting);
+  const [cropHelperDismissed, dismissCropHelperForever] = useCropHelperDismissed();
+  const [cropPreviewFile, setCropPreviewFile] = useState<File | null>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -72,6 +75,10 @@ export default function UploadClient() {
     }
     setSelectedFiles(combined);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    // Show crop helper for the first newly added image (if not dismissed)
+    if (!cropHelperDismissed && files.length > 0) {
+      setCropPreviewFile(files[0]);
+    }
   }
 
   function removeFile(index: number) {
@@ -136,6 +143,17 @@ export default function UploadClient() {
 
   return (
     <>
+      {cropPreviewFile && (
+        <CropHelper
+          file={cropPreviewFile}
+          onConfirm={() => setCropPreviewFile(null)}
+          onDismissForever={() => {
+            dismissCropHelperForever();
+            setCropPreviewFile(null);
+          }}
+        />
+      )}
+
       {/* Nav */}
       <header
         className="flex items-center gap-4 px-8 py-4"
