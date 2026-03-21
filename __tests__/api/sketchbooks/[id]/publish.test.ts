@@ -423,6 +423,140 @@ describe("POST /api/sketchbooks/[id]/publish", () => {
     });
   });
 
+  it("returns 502 with generic message when Etsy listing creation fails with no error_description", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({}) }); // no error_description
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Failed to create Etsy listing");
+  });
+
+  it("returns 502 with 'Unknown error' when catch receives a non-Error value", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      etsyAccessToken: "token-abc",
+    } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({
+      id: "sb-1",
+      userId: "user-1",
+      title: "My Art",
+    } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    // Throw a non-Error (string) to exercise the "Unknown error" branch
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue("unexpected string throw"));
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Unknown error");
+  });
+
+  it("returns 502 when Etsy returns 401 (unauthorized token) during shop fetch", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) }));
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    expect(mockPrisma.etsyListing.update).toHaveBeenCalledWith({ where: { id: "listing-1" }, data: { status: "failed" } });
+  });
+
+  it("returns 502 when Etsy returns 403 (forbidden/wrong scopes) during listing create", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error_description: "Insufficient permissions" }) });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Insufficient permissions");
+  });
+
+  it("returns 502 when Etsy returns 422 (unprocessable entity) during listing create", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
+      .mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({ error_description: "Missing required field: taxonomy_id" }) });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Missing required field: taxonomy_id");
+  });
+
+  it("returns 502 when Etsy returns 429 (rate limit) during listing create", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
+      .mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({ error_description: "Rate limit exceeded" }) });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Rate limit exceeded");
+  });
+
+  it("returns 502 when Etsy returns 500 (internal server error) during listing create", async () => {
+    mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", etsyAccessToken: "token-abc" } as any);
+    mockPrisma.sketchbook.findFirst.mockResolvedValue({ id: "sb-1", userId: "user-1", title: "My Art" } as any);
+    mockPrisma.etsyListing.create.mockResolvedValue({ id: "listing-1", status: "pending" } as any);
+    mockPrisma.etsyListing.update.mockResolvedValue({ id: "listing-1", status: "failed" } as any);
+
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [{ shop_id: 42 }] }) })
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) }); // Etsy 500, no error_description
+    vi.stubGlobal("fetch", mockFetch);
+
+    const res = await POST(makeRequest("sb-1", { price: 10, shippingProfileId: 99 }), makeParams("sb-1"));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe("Failed to create Etsy listing");
+  });
+
   it("passes shippingProfileId and quantity to Etsy API", async () => {
     mockAuth.mockResolvedValue({ user: { email: "test@example.com" } } as any);
     mockPrisma.user.findUnique.mockResolvedValue({

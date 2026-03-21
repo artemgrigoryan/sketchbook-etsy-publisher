@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mockDeep, mockReset } from "vitest-mock-extended";
 import type { PrismaClient } from "@prisma/client";
 
@@ -18,6 +18,10 @@ const mockPrisma = prisma as unknown as ReturnType<typeof mockDeep<PrismaClient>
 
 beforeEach(() => {
   mockReset(mockPrisma);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("authConfig", () => {
@@ -173,6 +177,43 @@ describe("authConfig", () => {
 
       expect((result as any).userId).toBeUndefined();
       expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("returns session without userId when user not found in DB", async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+
+      const baseSession = { user: { email: "unknown@example.com" }, expires: "2030-01-01" };
+      const result = await session({ session: baseSession as any, token: {} as any, newSession: undefined, trigger: "update" });
+
+      expect((result as any).userId).toBeUndefined();
+      expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { email: "unknown@example.com" } });
+    });
+  });
+
+  describe("etsyProvider.userinfo.request", () => {
+    it("fetches user info with correct auth headers and returns json", async () => {
+      const provider = authConfig.providers[0] as Record<string, unknown>;
+      const userinfo = provider.userinfo as Record<string, unknown>;
+      const requestFn = userinfo.request as (ctx: { tokens: { access_token?: string } }) => Promise<unknown>;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        json: async () => ({ user_id: 123, login_name: "artsy" }),
+      });
+      vi.stubGlobal("fetch", mockFetch);
+      process.env.ETSY_CLIENT_ID = "test-client-id";
+
+      const result = await requestFn({ tokens: { access_token: "test-access-token" } });
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://openapi.etsy.com/v3/application/users/me",
+        {
+          headers: {
+            Authorization: "Bearer test-access-token",
+            "x-api-key": "test-client-id",
+          },
+        }
+      );
+      expect(result).toEqual({ user_id: 123, login_name: "artsy" });
     });
   });
 
