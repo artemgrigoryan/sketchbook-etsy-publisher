@@ -113,6 +113,26 @@ describe("authConfig", () => {
       const upsertCall = mockPrisma.user.upsert.mock.calls[0][0];
       expect(upsertCall.update.etsyAccessToken).not.toBe("access-123");
       expect(upsertCall.update.etsyRefreshToken).not.toBe("refresh-456");
+      // Verify etsyUserId is persisted from providerAccountId
+      expect(upsertCall.update.etsyUserId).toBe("etsy-user-1");
+      expect(upsertCall.create.etsyUserId).toBe("etsy-user-1");
+    });
+
+    it("stores etsyUserId from providerAccountId on sign-in", async () => {
+      mockPrisma.user.upsert.mockResolvedValue({} as any);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+
+      await signIn({
+        user: { email: "user@example.com", name: "Jane" },
+        account: { provider: "etsy", type: "oauth", providerAccountId: "98765" },
+        profile: undefined,
+        credentials: undefined,
+        email: undefined,
+      });
+
+      const upsertCall = mockPrisma.user.upsert.mock.calls[0][0];
+      expect(upsertCall.update.etsyUserId).toBe("98765");
+      expect(upsertCall.create.etsyUserId).toBe("98765");
     });
 
     it("upserts user with null token fields when no account tokens", async () => {
