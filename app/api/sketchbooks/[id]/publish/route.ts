@@ -4,6 +4,12 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getValidEtsyToken, EtsyNotConnectedError, EtsyTokenExpiredError } from "@/lib/etsy-client";
 
+const WHO_MADE_VALUES = ["i_did", "someone_else", "collective"] as const;
+const WHEN_MADE_VALUES = [
+  "made_to_order", "2020_2024", "2010_2019", "2004_2009", "before_2004",
+  "2000_2003", "1990s", "1980s", "1970s", "1960s", "1950s", "before_1950s",
+] as const;
+
 const PublishSchema = z.object({
   price: z.number({ error: "price (positive number) is required" })
     .positive("price must be greater than 0"),
@@ -14,7 +20,11 @@ const PublishSchema = z.object({
     .int("quantity must be an integer")
     .min(1, "quantity must be at least 1")
     .max(999, "quantity cannot exceed 999"),
-  taxonomyId: z.number().int().positive().optional(),
+  taxonomyId: z.number({ error: "taxonomyId is required" })
+    .int("taxonomyId must be an integer")
+    .positive("taxonomyId must be a positive integer"),
+  whoMade: z.enum(WHO_MADE_VALUES, { error: "whoMade must be one of: i_did, someone_else, collective" }),
+  whenMade: z.enum(WHEN_MADE_VALUES, { error: `whenMade must be one of: ${WHEN_MADE_VALUES.join(", ")}` }),
 });
 
 // POST /api/sketchbooks/[id]/publish — create Etsy listing from sketchbook
@@ -81,7 +91,7 @@ export async function POST(
     );
   }
 
-  const { price, shippingProfileId, quantity, taxonomyId } = result.data;
+  const { price, shippingProfileId, quantity, taxonomyId, whoMade, whenMade } = result.data;
 
   // Create EtsyListing record to track the attempt
   const listing = await prisma.etsyListing.create({
@@ -113,9 +123,9 @@ export async function POST(
             divisor: 100,
             currency_code: "USD",
           },
-          who_made: "i_did",
-          when_made: "made_to_order",
-          taxonomy_id: taxonomyId ?? 2078, // Art & Collectibles > Prints (default)
+          who_made: whoMade,
+          when_made: whenMade,
+          taxonomy_id: taxonomyId,
           shipping_profile_id: shippingProfileId,
           is_supply: false,
           type: "fixed",

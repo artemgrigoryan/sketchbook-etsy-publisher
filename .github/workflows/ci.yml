@@ -39,6 +39,11 @@ jobs:
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/sketchbook_test
           NEXTAUTH_SECRET: ci-test-secret
+      - run: npm run test:integration
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/sketchbook_test
+          NEXTAUTH_SECRET: ci-test-secret
+          ETSY_CLIENT_ID: ci-test-client-id
       - run: npm run build
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/sketchbook_test
