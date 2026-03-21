@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
 
 interface Props {
   sketchbook: {
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default function ConfirmClient({ sketchbook }: Props) {
+  const [wizardDone, markWizardDone] = useWizardDone();
   const [copied, setCopied] = useState(false);
   const etsyUrl = sketchbook.etsyListingId
     ? `https://www.etsy.com/listing/${sketchbook.etsyListingId}`
@@ -29,6 +31,12 @@ export default function ConfirmClient({ sketchbook }: Props) {
     }
     const t = setTimeout(() => setShowConfetti(false), 3000);
     return () => clearTimeout(t);
+  }, []);
+
+  // Mark wizard complete after first publish
+  useEffect(() => {
+    markWizardDone();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function copyLink() {
@@ -78,6 +86,15 @@ export default function ConfirmClient({ sketchbook }: Props) {
       <div className="h-1" style={{ background: "var(--color-published)" }} />
 
       <main className="flex-1 flex flex-col items-center justify-center px-6 py-16 gap-8 max-w-lg mx-auto w-full">
+        {!wizardDone && (
+          <WizardBanner
+            step={4}
+            title="You did it — your first listing is live!"
+            body="Congratulations on publishing your first sketchbook to Etsy! From here you can view it on Etsy, share it, or head back to your gallery to create another. The wizard won't appear again."
+            onSkip={markWizardDone}
+          />
+        )}
+
         {/* Success icon */}
         <div className="text-center space-y-2">
           <p className="text-6xl" role="img" aria-label="Success checkmark">✅</p>

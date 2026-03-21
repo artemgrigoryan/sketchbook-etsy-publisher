@@ -3,6 +3,7 @@
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
 
 const TITLE_MAX = 140;
 const DESC_MAX = 2000;
@@ -13,6 +14,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 export default function UploadClient() {
   const router = useRouter();
+  const [wizardDone, markWizardDone] = useWizardDone();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -151,6 +153,15 @@ export default function UploadClient() {
         <h1 className="text-2xl font-bold mb-8" style={{ fontFamily: "var(--font-playfair), Georgia, serif", color: "var(--color-ink-900)" }}>
           New Sketchbook
         </h1>
+
+        {!wizardDone && (
+          <WizardBanner
+            step={1}
+            title="Upload your sketchbook photos"
+            body="Start by selecting up to 10 photos of your sketchbook. Then give it a title, a short description, and a few tags to help buyers find it. When you're ready, click Preview Listing."
+            onSkip={markWizardDone}
+          />
+        )}
 
         {serverError && (
           <div

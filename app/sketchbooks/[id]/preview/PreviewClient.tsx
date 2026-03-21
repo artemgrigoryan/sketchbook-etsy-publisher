@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { useWizardDone, WizardBanner } from "@/app/components/FirstListingWizard";
 
 const MAX_TAGS = 13;
 
@@ -55,6 +56,8 @@ export default function PreviewClient({
   hasPublishedListing: boolean;
 }) {
   const router = useRouter();
+  const [wizardDone, markWizardDone] = useWizardDone();
+  const [wizardPreviewStep, setWizardPreviewStep] = useState<2 | 3>(2);
   const [activeImage, setActiveImage] = useState(0);
   const [shippingProfiles, setShippingProfiles] = useState<ShippingProfile[]>([]);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
@@ -302,6 +305,25 @@ export default function PreviewClient({
       </div>
 
       <main className="flex-1 max-w-3xl w-full mx-auto px-6 py-10 space-y-8">
+        {!wizardDone && wizardPreviewStep === 2 && (
+          <WizardBanner
+            step={2}
+            title="AI-powered listing drafts — coming soon"
+            body="Soon, SketchPublish will automatically generate your listing title, description, and tags using AI — so you can focus on creating. For now, your details are pulled from what you entered on the previous step."
+            onSkip={markWizardDone}
+            onNext={() => setWizardPreviewStep(3)}
+            nextLabel="Next: Review listing →"
+          />
+        )}
+        {!wizardDone && wizardPreviewStep === 3 && (
+          <WizardBanner
+            step={3}
+            title="Review your listing details"
+            body="Walk through each field below — set your price, shipping profile, who made it, and add up to 13 tags. When everything looks good, click Publish to Etsy Store."
+            onSkip={markWizardDone}
+          />
+        )}
+
         <div>
           <h1 className="text-xl font-semibold mb-1" style={{ fontFamily: "var(--font-playfair), Georgia, serif", color: "var(--color-ink-900)" }}>
             Preview — How your listing will appear on Etsy
